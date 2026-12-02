@@ -10,6 +10,7 @@ from datetime import datetime
 import spluspy
 import enemy_feature
 import license_manager as lm
+import sales_manager
 from spluspy import events
 
 BASE = Path(__file__).resolve().parent
@@ -1234,7 +1235,36 @@ async def on_message(client, event):
             command = aliases.get(command, command)
 
             if command == "صدور":
-                await event.reply("صدور اشتراک در نسخه مشتری غیرفعال است.")
+                plan = argument.strip().lower()
+
+                if plan not in sales_manager.DURATIONS:
+                    await event.reply(
+                        "فرمت دستور: .صدور 1m\\n"
+                        "مدت‌ها: 1m, 2m, 3m, 4m, 5m, 6m, 1y"
+                    )
+                    return
+
+                try:
+                    code, days = sales_manager.issue_code(plan)
+                    me = await client.get_me()
+                    my_id = getattr(me, "id", None) if me else None
+
+                    if not my_id:
+                        raise RuntimeError("شناسه حساب دریافت نشد.")
+
+                    await client.send_message(
+                        my_id,
+                        "𝐍𝐄𝐗𝐎𝐑𝐀 | کد اشتراک جدید\\n"
+                        f"مدت: {days} روز\\n"
+                        f"کد فعال‌سازی: {code}\\n"
+                        "این کد یک‌بارمصرف است."
+                    )
+                    await event.reply(
+                        f"کد اشتراک {plan} ساخته شد و به پیوی خودت ارسال شد."
+                    )
+                except Exception as exc:
+                    logging.exception("خطا در صدور کد آنلاین")
+                    await event.reply(f"صدور کد ناموفق بود: {exc}")
                 return
 
             elif command == "help":
