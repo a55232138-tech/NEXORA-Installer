@@ -1082,6 +1082,23 @@ async def on_message(client, event):
                 return
 
             # SAVE_MESSAGE_HANDLER
+            if command_text.strip() == "سیو گیف":
+                reply_msg = await event.get_reply_message()
+                if not reply_msg:
+                    await event.reply("برای ذخیره گیف، روی گیف ریپلای کن.")
+                    return
+                try:
+                    if not getattr(reply_msg, "gif", None):
+                        await event.reply("پیام انتخاب‌شده یک گیف متحرک نیست.")
+                        return
+                    me = await client.get_me()
+                    await client.send_file(me.id, reply_msg.media)
+                    await event.reply("گیف با موفقیت در پیام‌های ذخیره‌شده قرار گرفت.")
+                except Exception:
+                    logging.exception("Save GIF failed")
+                    await event.reply("ذخیره گیف ناموفق بود؛ خطا در ترموکس ثبت شد.")
+                return
+
             if command_text.strip() == "سیو":
                 reply_msg = await event.get_reply_message()
 
