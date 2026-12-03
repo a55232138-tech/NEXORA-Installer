@@ -1,2 +1,2 @@
 SplusPy>=2.2.11
-cryptography>=41
+pydantic==2.12.5
