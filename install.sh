@@ -51,7 +51,7 @@ echo "===== دریافت فایل‌های NEXORA ====="
 mkdir -p "$DEST"
 cd "$DEST"
 
-FILES="nexora.py license_manager.py enemy_feature.py love_messages.json config.json enemy_data.json license.json requirements.txt start.sh"
+FILES="nexora.py license_manager.py enemy_feature.py love_messages.json config.json enemy_data.json license.json requirements.txt start.sh update.sh"
 
 for file in $FILES; do
     case "$file" in
@@ -66,7 +66,7 @@ for file in $FILES; do
     download_file "$BASE_URL/$file" "$file"
 done
 
-chmod +x start.sh
+chmod +x start.sh update.sh
 python -m py_compile nexora.py license_manager.py enemy_feature.py
 echo "نصب فایل‌ها کامل شد."
 exec bash start.sh

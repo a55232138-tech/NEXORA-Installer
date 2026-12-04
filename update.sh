@@ -19,7 +19,7 @@ fi
 mkdir -p "$TMP" "$BACKUP"
 cd "$DEST"
 
-FILES="nexora.py license_manager.py enemy_feature.py love_messages.json requirements.txt start.sh"
+FILES="nexora.py license_manager.py enemy_feature.py love_messages.json requirements.txt start.sh update.sh"
 
 echo "===== دریافت نسخه جدید ====="
 for file in $FILES; do
@@ -42,7 +42,7 @@ for file in $FILES; do
 done
 
 rm -rf "$TMP"
-chmod +x "$DEST/start.sh"
+chmod +x "$DEST/start.sh" "$DEST/update.sh"
 
 echo "آپدیت با موفقیت انجام شد."
 echo "پشتیبان فایل‌های قبلی: $BACKUP"
