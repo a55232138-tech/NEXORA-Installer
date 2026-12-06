@@ -57,10 +57,18 @@ def verify_code(code):
             return None
 
         plan = payload.get("plan")
-        if plan not in DURATIONS:
-            return None
+        days = payload.get("days")
 
-        if payload.get("days") != DURATIONS[plan]:
+        if plan == "custom":
+            if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 365:
+                return None
+        elif plan == "lifetime":
+            if days != 0 or payload.get("perpetual") is not True:
+                return None
+        elif plan in DURATIONS:
+            if days != DURATIONS[plan]:
+                return None
+        else:
             return None
 
         if not payload.get("id") or not payload.get("nonce"):
