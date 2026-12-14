@@ -1,40 +1,139 @@
+# NEXORA SELF V17 - Worker + performance patch, GIF reactions, Persian uptime
 import asyncio
 import json
-import logging
 import os
+import logging
+import inspect
+import importlib
 import random
-import time
+import re
+import tempfile
+import shutil
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+try:
+    TEHRAN_TZ = ZoneInfo("Asia/Tehran")
+except ZoneInfoNotFoundError:
+    # Iran currently uses UTC+03:30 year-round; fallback keeps clocks usable on minimal servers.
+    TEHRAN_TZ = timezone(timedelta(hours=3, minutes=30), name="IRST")
+
+def iran_now():
+    """Return timezone-aware current time in Iran, independent of server TZ."""
+    return datetime.now(TEHRAN_TZ)
+
+async def _typewriter_edit(message_obj, full_text):
+    """Animate a message safely, always attempting to leave the complete text."""
+    edit_method = getattr(message_obj, "edit", None)
+    if not callable(edit_method) or not isinstance(full_text, str) or len(full_text) <= 1:
+        return False
+    try:
+        frame_count = min(8, max(3, (len(full_text) + 35) // 36))
+        step = max(1, (len(full_text) + frame_count - 1) // frame_count)
+        for end in range(step, len(full_text), step):
+            try:
+                await edit_method(full_text[:end])
+            except Exception as exc:
+                logging.info("یک فریم تایپ تدریجی رد شد؛ متن کامل پس از مکث کوتاه بازنویسی می‌شود.")
+                wait_seconds = getattr(exc, "seconds", None)
+                if not isinstance(wait_seconds, (int, float)):
+                    wait_seconds = 0.35
+                await asyncio.sleep(min(10.0, max(0.35, float(wait_seconds))))
+                break
+            await asyncio.sleep(0.32)
+    finally:
+        last_error = None
+        for delay in (0.0, 0.15, 0.3):
+            if delay:
+                await asyncio.sleep(delay)
+            try:
+                await edit_method(full_text)
+                last_error = None
+                break
+            except Exception as exc:
+                last_error = exc
+        if last_error is not None:
+            logging.error("ثبت متن کامل پس از تایپ تدریجی ناموفق بود: %s", last_error)
+    return last_error is None
+
+
+def _event_is_private(event):
+    """Detect private chats across SPlusPy event variants."""
+    value = getattr(event, "is_private", None)
+    if callable(value):
+        try:
+            value = value()
+        except Exception:
+            value = None
+    if value is True:
+        return True
+    chat = getattr(event, "chat", None)
+    chat_type = str(getattr(chat, "type", "") or getattr(chat, "chat_type", "")).lower()
+    chat_class = chat.__class__.__name__.lower() if chat is not None else ""
+    if getattr(chat, "is_user", False) is True or "user" in chat_class:
+        return True
+    if any(token in chat_type or token in chat_class for token in ("private", "personal")):
+        return True
+    if any(token in chat_type or token in chat_class for token in ("group", "channel", "supergroup")):
+        return False
+    for attr in ("is_group", "is_channel"):
+        flag = getattr(event, attr, None)
+        if callable(flag):
+            try:
+                flag = flag()
+            except Exception:
+                flag = None
+        if flag is True:
+            return False
+    chat_id = getattr(event, "chat_id", None)
+    sender_id = getattr(event, "sender_id", None)
+    if sender_id is None:
+        sender = getattr(event, "sender", None)
+        sender_id = getattr(sender, "id", None) if sender is not None else None
+    return chat_id is not None and sender_id is not None and str(chat_id) == str(sender_id)
 
 import spluspy
 import enemy_feature
 import license_manager as lm
+
+# Cache IDs once; update this immutable set only when the owner changes the list.
+ENEMY_IDS = frozenset(str(uid) for uid in enemy_feature.data.get("enemies", []))
 from spluspy import events
+from spluspy import helpers as splus_helpers
+from spluspy.tl import functions as splus_functions
+from spluspy.tl import types as splus_types
 
 BASE = Path(__file__).resolve().parent
 CONFIG_FILE = BASE / "config.json"
 
 DEFAULT_CONFIG = {
     "prefix": ".",
-    "self_enabled": True,
-    "monshi_enabled": True,
-    "monshi_text": "الان در دسترس نیستم؛ بعداً جواب می‌دم.",
-    "smart_monshi": False,
-    "smart_text": "پیامت رو دیدم؛ در اولین فرصت جواب می‌دم.",
+    "offline_mode": True,
+    "offline_text": "الان در دسترس نیستم؛ بعداً جواب می‌دم.",
     "reply_once_per_chat": True,
     "blocked_users": [],
+    "nicknames": {},
+    "scheduled_messages": [],
+    "format_mode": "off",
+    "format_modes": [],
+    "typewriter_enabled": False,
+    "message_clock_emoji": "🕒",
+    "message_clock_enabled": False,
+    "message_clock_emoji_enabled": False,
     "profile_clock_enabled": False,
     "profile_clock_original_first_name": "",
     "profile_clock_original_last_name": "",
     "profile_clock_last_written_first_name": "",
+    "profile_clock_last_written_last_name": "",
+    "profile_clock_emoji_enabled": False,
+    "profile_clock_random_emoji": False,
+    "profile_clock_emoji": "🕒",
     "banner_enabled": False,
     "banner_text": "",
-    "banner_interval_minutes": 60,
-    "banner_groups": [],
-    "private_banner_users": [],
+    "banner_interval_seconds": 3600,
     "love_enabled": False,
-    "love_target_id": ""
+    "love_target_id": "",
 }
 
 logging.basicConfig(
@@ -46,6 +145,15 @@ def load_config():
     if CONFIG_FILE.exists():
         try:
             data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            data.pop("blocked_words", None)
+            data.pop("private_silence_enabled", None)
+            data.pop("monshi_enabled", None)
+            data.pop("monshi_text", None)
+            data.pop("smart_monshi", None)
+            data.pop("smart_text", None)
+            data.pop("private_banner_users", None)
+            data.pop("banner_groups", None)
+            data.pop("banner_interval_minutes", None)
             return {**DEFAULT_CONFIG, **data}
         except (json.JSONDecodeError, OSError):
             logging.warning("تنظیمات خراب بود؛ تنظیمات پیش‌فرض بارگذاری شد.")
@@ -58,6 +166,42 @@ def save_config():
     )
 
 config = load_config()
+
+# Static command maps are built once at startup for a lighter command hot path.
+COMMAND_ALIASES = {
+    "پنل": "panel", "پینگ": "ping", "ساعت": "time", "وضعیت": "status",
+    "آپتایم": "uptime", "زمان‌فعال": "uptime", "آیدی": "ids",
+    "مدیا": "media_info", "تنظیم": "setting", "پیشوند": "prefix",
+    "مسدود": "block", "رفع": "unblock", "مسدودها": "blocked",
+    "ساعت‌اسم": "clockname", "ساعت-اسم": "clockname", "اسم": "name",
+    "بیو": "bio", "سین": "seen", "اکشن": "action", "تبدیل": "convert",
+}
+FORMAT_ALIASES = {
+    "بولد روشن": "قالب روشن bold", "بولد خاموش": "قالب خاموش bold",
+    "تک‌فاصله روشن": "قالب روشن mono", "تک‌فاصله خاموش": "قالب خاموش mono",
+    "نقل‌قول روشن": "قالب روشن quote", "نقل‌قول خاموش": "قالب خاموش quote",
+}
+# NEXORA commands use a fixed dot prefix to avoid treating ordinary text as commands.
+config["prefix"] = "."
+# Migrate old single-format settings to independent simultaneous toggles.
+if not isinstance(config.get("format_modes"), list):
+    config["format_modes"] = []
+legacy_format = config.get("format_mode", "off")
+if legacy_format in ("bold", "mono", "quote") and legacy_format not in config["format_modes"]:
+    config["format_modes"].append(legacy_format)
+config["format_modes"] = [m for m in config["format_modes"] if m in ("bold", "mono", "quote")]
+config["format_mode"] = "off" if not config["format_modes"] else ",".join(config["format_modes"])
+if "message_clock_emoji" not in config:
+    config["message_clock_emoji"] = "🕒"
+if "banner_interval_seconds" not in config:
+    try:
+        config["banner_interval_seconds"] = int(config.get("banner_interval_minutes", 60)) * 60
+    except (TypeError, ValueError):
+        config["banner_interval_seconds"] = 3600
+if "offline_mode" not in config:
+    config["offline_mode"] = True
+if "offline_text" not in config:
+    config["offline_text"] = "الان در دسترس نیستم؛ بعداً جواب می‌دم."
 
 # LOVE_FEATURE_V1
 LOVE_MESSAGES_FILE = BASE / "love_messages.json"
@@ -73,72 +217,105 @@ def load_love_messages():
         logging.exception("خواندن فایل پیام‌های عشق ناموفق بود.")
     return []
 
-os.chdir(Path(__file__).resolve().parent)
-client = spluspy.Client("nexora_session")
+SESSION_PATH = os.environ.get("NEXORA_SESSION_PATH", str(BASE / "nexora_session"))
+client = spluspy.Client(SESSION_PATH)
+PROCESS_STARTED_AT = datetime.now(timezone.utc)
+ACCOUNT_ID = None
+MEDIA_DOWNLOAD_LOCK = asyncio.Lock()
+
+
 answered_chats = set()
+action_tasks = {}
+background_tasks = set()
+game_sessions = {}
+
+def _spawn_task(coro):
+    """Create a tracked background task so global stop can cancel it."""
+    task = asyncio.create_task(coro)
+    background_tasks.add(task)
+    task.add_done_callback(background_tasks.discard)
+    return task
 
 clock_task = None
 clock_lock = asyncio.Lock()
-
 banner_task = None
 banner_lock = asyncio.Lock()
 
 
+async def get_joined_group_ids():
+    """Return groups/supergroups in the account's current dialog list."""
+    result = []
+    seen = set()
+    async for dialog in client.iter_dialogs():
+        entity = getattr(dialog, "entity", None)
+        if entity is None:
+            continue
+        cls = entity.__class__.__name__.lower()
+        is_group_entity = (
+            cls == "chat"
+            or bool(getattr(entity, "megagroup", False))
+            or bool(getattr(entity, "is_group", False))
+            or "supergroup" in cls
+        )
+        if not is_group_entity:
+            continue
+        group_id = getattr(dialog, "id", None) or getattr(entity, "id", None)
+        if group_id is None or str(group_id) in seen:
+            continue
+        seen.add(str(group_id))
+        result.append(group_id)
+    return result
+
+
 async def banner_loop():
-    """ارسال بنر فقط به گروه‌هایی که کاربر صریحاً مجاز کرده است."""
+    """Send the configured banner to every group currently joined by the account."""
     while config.get("banner_enabled", False):
         message = str(config.get("banner_text", "")).strip()
-        groups = list(config.get("banner_groups", []))
+        if message:
+            try:
+                groups = await get_joined_group_ids()
+                for group_id in groups:
+                    if not config.get("banner_enabled", False):
+                        break
+                    try:
+                        await client.send_message(group_id, message)
+                        logging.info("Banner sent to joined group %s", group_id)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        logging.exception("Banner send failed for group %s", group_id)
+                    await asyncio.sleep(1.0)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.exception("Could not enumerate joined groups for banner")
 
-        if message and groups:
-            for group_id in groups:
-                if not config.get("banner_enabled", False):
-                    break
-                try:
-                    await client.send_message(int(group_id), message)
-                    logging.info("بنر به گروه %s ارسال شد.", group_id)
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    logging.exception(
-                        "ارسال بنر به گروه %s ناموفق بود.", group_id
-                    )
-
-        minutes = config.get("banner_interval_minutes", 60)
         try:
-            minutes = max(1, min(10080, int(minutes)))
+            interval = max(10, min(30 * 24 * 60 * 60, int(config.get("banner_interval_seconds", 3600))))
         except (TypeError, ValueError):
-            minutes = 60
-
-        await asyncio.sleep(minutes * 60)
+            interval = 3600
+        await asyncio.sleep(interval)
 
 
 async def start_banner_loop():
     global banner_task
-
     async with banner_lock:
         if not config.get("banner_enabled", False):
             return False
         if not str(config.get("banner_text", "")).strip():
             return False
-        if not config.get("banner_groups", []):
-            return False
-
         if banner_task is None or banner_task.done():
-            banner_task = asyncio.create_task(banner_loop())
+            banner_task = _spawn_task(banner_loop())
         return True
 
 
 async def stop_banner_loop():
     global banner_task
-
     config["banner_enabled"] = False
     save_config()
-
     async with banner_lock:
         task = banner_task
         banner_task = None
-
     if task is not None and not task.done():
         task.cancel()
         try:
@@ -148,29 +325,114 @@ async def stop_banner_loop():
 
 
 
+# GROUP_TITLE_CLOCK_V1
+async def get_group_clock_entity(chat_id, event=None):
+    target = int(chat_id)
+
+    if event is not None:
+        try:
+            input_peer = await event.get_input_chat()
+            if input_peer is not None:
+                entity = await client.get_entity(input_peer)
+                return entity, input_peer
+        except Exception:
+            logging.debug("دریافت گروه از پیام ناموفق بود.", exc_info=True)
+
+    async for dialog in client.iter_dialogs(100):
+        if int(dialog.id) == target:
+            input_peer = getattr(dialog, "input_entity", None)
+            entity = getattr(dialog, "entity", None)
+            if input_peer is None:
+                break
+            if entity is None:
+                entity = await client.get_entity(input_peer)
+            return entity, input_peer
+
+    raise ValueError(f"Group not found in recent dialogs: {target}")
+
+
+async def set_group_clock_title(input_peer, title):
+    entity = await client.get_input_entity(input_peer)
+
+    if splus_helpers._entity_type(entity) == splus_helpers._EntityType.CHANNEL:
+        request = splus_functions.channels.EditTitleRequest(entity, title)
+    else:
+        request = splus_functions.messages.EditChatTitleRequest(
+            entity.chat_id, title
+        )
+
+    return await client(request)
+
+
+
+async def stop_group_clock(restore=True):
+    config.pop("group_clock_enabled", None)
+    config.pop("blocked_words", None)
+    config.pop("private_silence_enabled", None)
+
+    if not restore:
+        save_config()
+        return
+
+    chat_id = config.get("group_clock_chat_id")
+    original = config.get("group_clock_original_title", "")
+    last_written = config.get("group_clock_last_written_title", "")
+
+    try:
+        if chat_id and original and last_written:
+            entity, input_peer = await get_group_clock_entity(chat_id)
+            current_title = (
+                getattr(entity, "title", None)
+                or getattr(entity, "name", None)
+                or ""
+            )
+            if current_title == last_written:
+                await set_group_clock_title(input_peer, original)
+            else:
+                logging.warning("عنوان گروه تغییر کرده؛ عنوان فعلی حفظ شد.")
+    except Exception:
+        logging.exception("بازگرداندن عنوان اصلی گروه ناموفق بود.")
+        return
+
+    config["group_clock_chat_id"] = ""
+    config["group_clock_original_title"] = ""
+    config["group_clock_last_written_title"] = ""
+    save_config()
+
+
+CLOCK_FONT_SETS = (
+    "0123456789",
+    "𝟘𝟙𝟚𝟛𝟜𝟝𝟞𝟟𝟠𝟡",
+    "𝟎𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖𝟗",
+    "𝟢𝟣𝟤𝟥𝟦𝟧𝟨𝟩𝟪𝟫",
+    "𝟬𝟭𝟮𝟯𝟰𝟱𝟲𝟳𝟴𝟵",
+    "𝟶𝟷𝟸𝟹𝟺𝟻𝟼𝟽𝟾𝟿",
+)
+
 def bold_clock(value):
-    return value.translate(str.maketrans("0123456789", "𝟎𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖𝟗"))
+    return value.translate(str.maketrans("0123456789", "𝟘𝟙𝟚𝟛𝟜𝟝𝟞𝟟𝟠𝟡"))
+
+def rotating_clock(value, now=None):
+    """Rotate the clock digit font on each five-minute boundary."""
+    now = now or iran_now()
+    font_index = int(now.timestamp() // 300) % len(CLOCK_FONT_SETS)
+    return value.translate(str.maketrans("0123456789", CLOCK_FONT_SETS[font_index]))
 
 
 def remove_clock_prefix(name):
+    """Remove a leading clock in either the previous or current font, with optional emoji."""
     name = name or ""
-    digits = "𝟎𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖𝟗"
-    if (
-        len(name) >= 6
-        and all(ch in digits for ch in name[:2])
-        and name[2] == ":"
-        and all(ch in digits for ch in name[3:5])
-        and name[5] == " "
-    ):
-        return name[6:].lstrip()
-    return name
+    digit_set = "0123456789𝟎𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖𝟗𝟘𝟙𝟚𝟛𝟜𝟝𝟞𝟟𝟠𝟡"
+    pattern = rf"^(?:[^\s]+\s+)?[{digit_set}]{{2}}:[{digit_set}]{{2}}\s*"
+    return re.sub(pattern, "", name, count=1)
 
 
 async def update_profile_clock():
     while config.get("profile_clock_enabled", False):
         try:
-            now = datetime.now().astimezone()
-            clock = bold_clock(now.strftime("%H:%M"))
+            now = iran_now()
+            clock = rotating_clock(now.strftime("%H:%M"), now)
+            clock_label = clock
 
             async with clock_lock:
                 me = await client.get_me()
@@ -179,46 +441,36 @@ async def update_profile_clock():
 
                 current_first = getattr(me, "first_name", None) or ""
                 current_last = getattr(me, "last_name", None) or ""
-                last_written = config.get(
-                    "profile_clock_last_written_first_name", ""
-                )
+                last_written = config.get("profile_clock_last_written_last_name", "")
 
-                # اگر نام را خودت عوض کرده باشی، نام جدید را مبنا قرار بده.
-                if not last_written or current_first != last_written:
-                    new_base = remove_clock_prefix(current_first)
-                    if new_base:
-                        config["profile_clock_original_first_name"] = new_base
-                    config["profile_clock_original_last_name"] = current_last
+                # اگر نام خانوادگی را دستی تغییر داده باشی، همان را حفظ کن.
+                if not last_written or current_last != last_written:
+                    base_last = remove_clock_prefix(current_last)
+                    config["profile_clock_original_last_name"] = base_last
+                    config["profile_clock_original_first_name"] = current_first
                     save_config()
 
-                base_first = config.get("profile_clock_original_first_name", "")
-                if not base_first or base_first == "..":
-                    raise RuntimeError(
-                        "نام پایه معتبر نیست؛ برای جلوگیری از تغییر اشتباه نام، ساعت متوقف نشد."
-                    )
-
-                display_name = f"{clock} {base_first}"
-                await client.update_profile(
-                    first_name=display_name,
-                    last_name=config.get("profile_clock_original_last_name", "")
-                )
-
-                config["profile_clock_last_written_first_name"] = display_name
+                # نام خانوادگی می‌تواند خالی باشد؛ در این حالت ساعت به‌تنهایی
+                # در فیلد نام خانوادگی قرار می‌گیرد و نیازی به متن اولیه نیست.
+                base_last = config.get("profile_clock_original_last_name", "") or ""
+                display_last = f"{clock_label} {base_last}".strip()
+                await client.update_profile(first_name=current_first, last_name=display_last)
+                config["profile_clock_last_written_last_name"] = display_last
                 save_config()
 
-            await asyncio.sleep(max(5, 60 - now.second + 1))
+            await asyncio.sleep(300)
 
         except asyncio.CancelledError:
             raise
         except Exception:
             logging.exception("به‌روزرسانی ساعت پروفایل ناموفق بود.")
-            await asyncio.sleep(60)
+            await asyncio.sleep(300)
 
 
 async def start_profile_clock():
     global clock_task
     if clock_task is None or clock_task.done():
-        clock_task = asyncio.create_task(update_profile_clock())
+        clock_task = _spawn_task(update_profile_clock())
 
 
 async def stop_profile_clock(restore=True):
@@ -226,7 +478,6 @@ async def stop_profile_clock(restore=True):
 
     config["profile_clock_enabled"] = False
     save_config()
-
     task = clock_task
     clock_task = None
     if task is not None and not task.done():
@@ -235,7 +486,6 @@ async def stop_profile_clock(restore=True):
             await task
         except asyncio.CancelledError:
             pass
-
     if not restore:
         return
 
@@ -244,158 +494,832 @@ async def stop_profile_clock(restore=True):
             me = await client.get_me()
             if me is None:
                 raise RuntimeError("اطلاعات حساب دریافت نشد.")
-
             current_first = getattr(me, "first_name", None) or ""
             current_last = getattr(me, "last_name", None) or ""
-            last_written = config.get(
-                "profile_clock_last_written_first_name", ""
-            )
-
-            if last_written and current_first == last_written:
-                # نام تغییر نکرده؛ فقط پیشوند ساعت را حذف کن.
-                final_first = remove_clock_prefix(current_first)
+            last_written = config.get("profile_clock_last_written_last_name", "")
+            if last_written and current_last == last_written:
+                final_last = config.get("profile_clock_original_last_name", "")
             else:
-                # نام هنگام روشن‌بودن ساعت تغییر کرده؛ نام جدید را نگه دار.
-                final_first = remove_clock_prefix(current_first)
-
-            if not final_first:
-                final_first = config.get("profile_clock_original_first_name", "")
-
-            if not final_first or final_first == "..":
-                raise RuntimeError(
-                    "نام نهایی معتبر نیست؛ برای جلوگیری از بازنویسی اشتباه، نام تغییر نکرد."
-                )
-
-            await client.update_profile(
-                first_name=final_first,
-                last_name=current_last
-            )
-
-            config["profile_clock_original_first_name"] = final_first
-            config["profile_clock_original_last_name"] = current_last
+                final_last = remove_clock_prefix(current_last)
+            if final_last is None:
+                final_last = ""
+            await client.update_profile(first_name=current_first, last_name=final_last)
+            config["profile_clock_original_first_name"] = current_first
+            config["profile_clock_original_last_name"] = final_last
+            config["profile_clock_last_written_last_name"] = ""
+            # کلید قدیمی فقط برای سازگاری با configهای قبلی پاک می‌شود.
             config["profile_clock_last_written_first_name"] = ""
             save_config()
-
     except Exception:
         logging.exception("خاموش‌کردن ساعت یا حفظ نام پروفایل ناموفق بود.")
 
 
-HELP = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
+def _format_outgoing_text(value, mode):
+    """Unicode-only styles avoid relying on unsupported platform entities."""
+    if mode == "bold":
+        table = str.maketrans(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+            "𝗔𝗕𝗖𝗗𝗘𝗙𝗚𝗛𝗜𝗝𝗞𝗟𝗠𝗡𝗢𝗣𝗤𝗥𝗦𝗧𝗨𝗩𝗪𝗫𝗬𝗭𝗮𝗯𝗰𝗱𝗲𝗳𝗴𝗵𝗶𝗷𝗸𝗹𝗺𝗻𝗼𝗽𝗾𝗿𝘀𝘁𝘂𝘃𝘄𝘅𝘆𝘇𝟬𝟭𝟮𝟯𝟰𝟱𝟲𝟳𝟴𝟵"
+        )
+        return value.translate(table)
+    if mode == "mono":
+        table = str.maketrans(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+            "𝙰𝙱𝙲𝙳𝙴𝙵𝙶𝙷𝙸𝙹𝙺𝙻𝙼𝙽𝙾𝙿𝚀𝚁𝚂𝚃𝚄𝚅𝚆𝚇𝚈𝚉𝚊𝚋𝚌𝚍𝚎𝚏𝚐𝚑𝚒𝚓𝚔𝚕𝚖𝚗𝚘𝚙𝚚𝚛𝚜𝚝𝚞𝚟𝚠𝚡𝚢𝚣𝟶𝟷𝟸𝟹𝟺𝟻𝟼𝟽𝟾𝟿"
+        )
+        return value.translate(table)
+    if mode == "quote":
+        # Never imitate semantic formatting with decorative characters.
+        raise RuntimeError(f"{mode} requires native message entities")
+    return value
+
+
+def _active_format_modes():
+    modes = config.get("format_modes", [])
+    if not isinstance(modes, list):
+        modes = []
+    legacy = config.get("format_mode", "off")
+    if not modes and legacy in ("bold", "mono", "quote"):
+        modes = [legacy]
+    return [m for m in ("bold", "mono", "quote") if m in modes]
+
+
+def _html_format_text(value, modes):
+    """Build properly nested native HTML entities for all enabled styles."""
+    import html
+    if isinstance(modes, str):
+        modes = [modes]
+    safe = html.escape(str(value), quote=False)
+    # Outer-to-inner nesting allows bold + monospace + quote together.
+    if "bold" in modes:
+        safe = f"<b>{safe}</b>"
+    if "mono" in modes:
+        safe = f"<code>{safe}</code>"
+    if "quote" in modes:
+        safe = f"<blockquote>{safe}</blockquote>"
+    return safe
+
+
+async def _edit_with_format(message_obj, original_text, modes):
+    """Apply all enabled styles in one native edit."""
+    if isinstance(modes, str):
+        modes = [modes]
+    modes = [m for m in ("bold", "mono", "quote") if m in modes]
+    if not modes:
+        return False
+    try:
+        await message_obj.edit(_html_format_text(original_text, modes), parse_mode="html")
+        return True
+    except Exception:
+        logging.exception("Native combined message formatting failed for %s", modes)
+        # Do not send decorative substitutes for quote or code formatting.
+        if modes == ["bold"]:
+            try:
+                await message_obj.edit(_format_outgoing_text(original_text, "bold"))
+                return True
+            except Exception:
+                logging.exception("Unicode bold fallback failed")
+        return False
+
+
+# ریشه‌های فرمان؛ متن عادی کاربر هیچ‌وقت فرمان تلقی نمی‌شود.
+_COMMAND_ROOTS = {
+    "پنل", "پینگ", "ساعت", "وضعیت", "حالت", "دستیار", "پاسخ", "پیشوند",
+    "مسدود", "رفع", "مسدودها", "ساعت‌اسم", "ساعت-اسم", "ساعت پیام", "اسم", "بیو", "سین",
+    "اطلاعات", "مدیا", "آپتایم", "آیدی", "بنر", "سیو", "اسپم", "توقف", "تایپ", "فحش", "عشق", "تنظیم", "حذف", "پاکسازی",
+    "لقب", "زمانبندی", "زمان‌بندی", "ویرایش", "کپی", "همگانی", "ارسال", "قالب", "پروفایل",
+    "اکشن", "ری", "ری‌اکشن", "ریاکشن", "ساخت", "دشمن", "آهنگ", "ویدیو", "حالت", "قالب", "بولد", "تک‌فاصله", "نقل‌قول", "بازی", "ذخیره",
+}
+
+def _is_known_command(value):
+    value = (value or "").strip()
+    if not value:
+        return False
+    root = value.split(maxsplit=1)[0]
+    return root in _COMMAND_ROOTS
+
+
+PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 ━━━━━━━━━━━━━━━━━━━━
 ✦ پنل مدیریت متنی
 
 【 عمومی 】
-.help                 راهنما
 .پنل                  نمایش پنل
 .پینگ                 بررسی فعال بودن
 .ساعت                 ساعت و تاریخ
 .وضعیت                نمایش وضعیت
-.ساعت‌اسم روشن         ساعت جلوی نام روشن
-.ساعت‌اسم خاموش        بازگردانی نام اصلی
-.مسدود شناسه           مسدودکردن کاربر
-.رفع شناسه             رفع مسدودی کاربر
-.مسدودها                نمایش فهرست مسدودها
-.اطلاعات                اطلاعات کاربر با ریپلای
-.اطلاعات آیدی           اطلاعات کاربر با آیدی عددی
+.آپتایم               مدت روشن‌بودن برنامه
+.آیدی                 شناسه چت و پیام (با ریپلای: شناسه پیام هدف)
+.مدیا                 مشخصات فایل رسانه‌ای پیام ریپلای‌شده
+.ساعت پیام روشن       افزودن ساعت به پیام‌ها
+.ساعت پیام خاموش      حذف ساعت از پیام‌ها
+.ساعت‌اسم روشن        ساعت در نام خانوادگی؛ تغییر فونت هر ۵ دقیقه
+.ساعت‌اسم خاموش       بازگردانی نام اصلی
+.مسدود شناسه          مسدودکردن کاربر
+.رفع شناسه            رفع مسدودی کاربر
+.مسدودها               نمایش فهرست مسدودها
+.اطلاعات               اطلاعات کاربر با ریپلای
 
-【 مدیریت حساب 】
-.دستیار روشن          فعال‌سازی دستیار
-.دستیار خاموش         غیرفعال‌سازی دستیار
-.پیشوند !             تغییر پیشوند
+【 حالت آفلاین 】
+.حالت آفلاین روشن     فعال‌کردن پاسخ آفلاین
+.حالت آفلاین خاموش    غیرفعال‌کردن پاسخ آفلاین
+.تنظیم متن حالت آفلاین متن
 
-【 ابزارهای جدید 】
-.اسپم تعداد متن          ارسال پیام با فاصله تنظیم‌شده
-.توقف اسپم               توقف ارسال پیام
-.اسم نام جدید          تغییر نام حساب
-.بیو متن جدید          تغییر بیو
-.پاسخ خودکار روشن      روشن‌کردن پاسخ خودکار
-.پاسخ خودکار خاموش     خاموش‌کردن پاسخ خودکار
-.سین خودکار روشن       فعال‌کردن سین خودکار
-.سین خودکار خاموش      غیرفعال‌کردن سین خودکار
-.آهنگ مسیر فایل        ارسال فایل صوتی
-.ویدیو مسیر فایل       ارسال ویدیو گرد
+【 ابزارها 】
+.ارسال همگانی         ریپلای به متن در پیام‌های ذخیره‌شده
+.تایپ روشن            فعال‌کردن تایپ تدریجی
+.تایپ خاموش           غیرفعال‌کردن تایپ تدریجی
+.اسم نام جدید         تغییر نام حساب
+.بیو متن جدید         تغییر بیو
+.سین خودکار روشن / خاموش
+.آهنگ مسیر فایل       ارسال فایل صوتی
+.ویدیو مسیر فایل      ارسال ویدیو
+.تبدیل ویدیو به ویدیو مسیج (با ریپلای)
+.سیو عکس (با ریپلای)
+.سیو فیلم یا .سیو ویدیو (با ریپلای)
+.سیو ویدیو مسیج (با ریپلای)
+.سیو گیف (فرمان اصلی ذخیره GIF)
+.سیو متن (با ریپلای)
+.سیو فایل (با ریپلای)
+.سیو آهنگ (با ریپلای)
+.سیو (ذخیره کامل پیام ریپلای‌شده)
 
-【 منشی خودکار 】
-.منشی روشن            روشن کردن منشی
-.منشی خاموش           خاموش کردن منشی
-.متن‌منشی متن         تغییر متن منشی
-.هوشمند روشن          فعال‌سازی پاسخ آزمایشی
-.هوشمند خاموش         غیرفعال‌سازی پاسخ آزمایشی
-.متن‌هوشمند متن       تغییر متن پاسخ آزمایشی
+【 سرگرمی 】
+.ری اکشن (با ریپلای)  واکنش تصادفی با فاصله امن
+.حذف ری اکشن          توقف واکنش
+.قلب عشق              قلب رنگی فقط با حاشیه
+.ساخت عشق             ساخت قلب متنی
+.بازی حدس             حدس عدد ۱ تا ۱۰۰
+.بازی سنگ‌کاغذ‌قیچی سنگ/کاغذ/قیچی   بازی با ربات
+.بازی تاس             انداختن تاس
+.بازی سکه             شیر یا خط
+.توقف همگانی          لغو همه کارهای پس‌زمینه
+
+【 مدیریت و ابزارهای بیشتر 】
+.پیشوند !              تغییر پیشوند فرمان‌ها
+.لقب شناسه نام         ثبت لقب برای کاربر
+.لقب‌ها                نمایش لقب‌های ذخیره‌شده
+.پاکسازی همه           پاکسازی پیام‌های خودت (در صورت پشتیبانی)
+.کپی پروفایل / .پروفایل کپی   کپی پروفایل با ریپلای
+.تنظیم دشمن / .حذف دشمن (با ریپلای)
+.لیست دشمن / .وضعیت دشمن
+.افزودن فحش (با ریپلای) / .حذف فحش متن
+.لیست فحش / .پاکسازی فحش
+.فحش روشن / .فحش خاموش / .فحش ارسال (با ریپلای)
+.اکشن تایپ روشن/خاموش
+.اکشن ضبط صدا روشن/خاموش
+.اکشن ضبط ویدیو روشن/خاموش
+.زمان‌بندی تاریخ ساعت @کاربر متن پیام
+.زمان‌بندی پاکسازی
+
+【 بنر گروه‌ها 】
+.بنر تنظیم            تنظیم متن با ریپلای
+.بنر روشن             ارسال به همه گروه‌های عضو‌شده
+.بنر فاصله ۳۰ ثانیه   تنظیم فاصله برحسب ثانیه یا دقیقه
+.بنر خاموش            توقف ارسال بنر
+
+【 قالب پیام؛ قابل ترکیب 】
+.بولد روشن / .بولد خاموش
+.تک‌فاصله روشن / .تک‌فاصله خاموش
+.نقل‌قول روشن / .نقل‌قول خاموش
+.قالب خاموش           خاموش‌کردن همه قالب‌ها
 
 ━━━━━━━━━━━━━━━━━━━━
-【 بنر خودکار 】
-.بنر تنظیم             تنظیم متن با ریپلای
-.بنر فاصله ۳۰          فاصله ارسال برحسب دقیقه
-.بنر گروه افزودن       مجازکردن گروه فعلی
-.بنر گروه حذف          حذف گروه فعلی از فهرست مجاز
-.بنر گروه‌ها            نمایش گروه‌های مجاز
-.بنر روشن              روشن‌کردن ارسال
-.بنر خاموش             توقف ارسال
-.بنر وضعیت             نمایش وضعیت
-.بنر پیوی ارسال        ارسال پیام ریپلای‌شده به اعضای مجاز
-.بنر پیوی افزودن    افزودن پیوی فعلی به فهرست
-.بنر پیوی حذف       حذف پیوی فعلی از فهرست
-.بنر پیوی لیست      نمایش تعداد پیوی‌های ثبت‌شده
-.بنر پیوی پاکسازی   پاک‌کردن فهرست پیوی‌ها
-.بنر پیوی وضعیت        نمایش تعداد اعضای پیوی
-
-【 عضویت بنر پیوی 】
-.پیوی عضویت            فعال‌کردن دریافت بنر
-.پیوی لغو              لغو دریافت بنر
-
-【 پاسخ عاشقانه 】
-.تنظیم عشق             افزودن فرد با ریپلای روی پیام او
-.عشق افراد             نمایش فهرست افراد انتخاب‌شده
-.عشق حذف               حذف فرد با ریپلای روی پیام او
-.عشق روشن              فعال‌کردن پاسخ عاشقانه
-.عشق خاموش             غیرفعال‌کردن پاسخ عاشقانه
-.عشق وضعیت             نمایش وضعیت و تعداد افراد
-.عشق متن               نمایش نمونه پیام‌های عاشقانه
-.عشق پاکسازی           حذف همه افراد و خاموش‌کردن قابلیت
-
-【 مدیریت دشمن‌ها 】
-.تنظیم دشمن (با ریپلای)
-.حذف دشمن (با ریپلای)
-.لیست دشمن
-.افزودن فحش متن دلخواه
-.حذف فحش متن دلخواه
-.لیست فحش
-.پاکسازی فحش
-.فحش روشن
-.فحش خاموش
-.وضعیت دشمن
-
-
+🛍️ ربات خرید سلف نکسورا: @NEXORA_SelfBot
+💬 پشتیبانی: @OW_NEXOR
 """
 
+# زمان‌بندی پیام‌ها با ذخیره پایدار در config.json
+_scheduler_task = None
+
+async def scheduled_messages_loop():
+    while True:
+        jobs = config.setdefault("scheduled_messages", [])
+        now = iran_now()
+        due = [job for job in jobs if isinstance(job, dict) and job.get("send_at")]
+        for job in due:
+            try:
+                send_at = datetime.fromisoformat(job["send_at"])
+                if send_at.tzinfo is None:
+                    send_at = send_at.replace(tzinfo=TEHRAN_TZ)
+                else:
+                    send_at = send_at.astimezone(TEHRAN_TZ)
+                if send_at <= now:
+                    await client.send_message(job["target"], job["message"])
+                    jobs.remove(job)
+                    save_config()
+                    logging.info("Scheduled message delivered to %s", job.get("target"))
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.exception("Scheduled message delivery failed")
+                # پیام ناموفق حذف نمی‌شود تا پس از رفع خطا دوباره تلاش شود.
+        await asyncio.sleep(10)
+
+def start_scheduler():
+    global _scheduler_task
+    if _scheduler_task is None or _scheduler_task.done():
+        _scheduler_task = _spawn_task(scheduled_messages_loop())
+
+async def _maybe_await(value):
+    """Accept both synchronous and asynchronous wrapper methods."""
+    if inspect.isawaitable(value):
+        return await value
+    return value
+
+
+async def _reply_sender_id(event):
+    """Resolve the message being replied to across SPlusPy event variants."""
+    reply_msg = None
+    owners = (event, getattr(event, "message", None))
+    for owner in owners:
+        if owner is None:
+            continue
+        getter = getattr(owner, "get_reply_message", None)
+        if callable(getter):
+            try:
+                reply_msg = await _maybe_await(getter())
+                if reply_msg is not None:
+                    break
+            except Exception:
+                logging.debug("get_reply_message failed on %s", type(owner).__name__, exc_info=True)
+
+    if reply_msg is None:
+        for owner in owners:
+            if owner is None:
+                continue
+            for attr in ("reply_to_message", "replied_message", "reply_message"):
+                candidate = getattr(owner, attr, None)
+                if candidate is not None:
+                    reply_msg = candidate
+                    break
+            if reply_msg is not None:
+                break
+
+    if reply_msg is None:
+        return None, None
+
+    sender_id = getattr(reply_msg, "sender_id", None)
+    if sender_id is None:
+        sender = getattr(reply_msg, "sender", None)
+        sender_id = getattr(sender, "id", None) if sender is not None else None
+    if sender_id is None:
+        for attr in ("from_id", "sender_peer", "peer_id"):
+            peer = getattr(reply_msg, attr, None)
+            if peer is None:
+                continue
+            sender_id = getattr(peer, "user_id", None) or getattr(peer, "id", None)
+            if sender_id is not None:
+                break
+    return reply_msg, sender_id
+
+
 spam_tasks = {}
+# NEXORA_REACTIONS_AND_EMOJI_ART
+reaction_tasks = {}  # chat key -> set of pending background reaction tasks
+reaction_enabled_chats = set()
+REACTION_PALETTE = ("👍", "❤️", "🔥", "😂", "😢", "👏", "😍", "✨", "🥰", "💯")
+HEART_COLORS = ("❤️", "🧡", "💛", "💚", "🩵", "💙", "💜", "🤎", "🩶", "🤍", "🩷")
+def _love_ascii_art():
+    return "عشق من، این قلب برای تو 💗\n\n" + "\n".join([
+        "⠀⠀⠀⣠⣶⣶⣦⠀⠀⠀⠀⣠⣶⣶⣦", "⠀⠀⢰⣿⣿⣿⣿⡆⠀⠀⢰⣿⣿⣿⣿⡆",
+        "⠀⠀⠘⣿⣿⣿⣿⠃⠀⠀⠘⣿⣿⣿⣿⠃", "⠀⠀⠀⠈⠛⠛⠁⠀⠀⠀⠀⠈⠛⠛⠁",
+        "⠀⠀⣠⣿⣿⣿⣿⣄⠀⠀⣠⣿⣿⣿⣿⣄", "⠀⣰⣿⣿⣿⣿⣿⣿⣦⣴⣿⣿⣿⣿⣿⣿⣆",
+        "⠀⠀⠙⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠋", "⠀⠀⠀⠈⠻⣿⣿⣿⣿⣿⣿⣿⣿⠟⠁",
+        "⠀⠀⠀⠀⠀⠈⠻⣿⣿⣿⣿⠟⠁", "⠀⠀⠀⠀⠀⠀⠀⠈⠛⠛⠁",
+    ])
+
+
+# Small, clean inverted-triangle heart: flat top, narrowing to one centered tip.
+# Four rows keep the emoji art compact and avoid the oversized block seen before.
+HEART_TRIANGLE_WIDTHS = (7, 5, 3, 1)
+
+
+def _render_triangle_heart(color):
+    """Render a compact, centered inverted triangle using plain heart emojis."""
+    max_width = HEART_TRIANGLE_WIDTHS[0]
+    rows = []
+    for width in HEART_TRIANGLE_WIDTHS:
+        left = (max_width - width) // 2
+        rows.append(("　" * left) + (color * width))
+    return "\n".join(rows)
+
+
+def _heart_art(offset=0, double=False, fixed=False):
+    """Render one triangle, or exactly four separate triangles in a 2-by-2 layout."""
+    # Keep the final frame on the actual last animated color, not a different palette color.
+    color = HEART_COLORS[offset % len(HEART_COLORS)]
+    one = _render_triangle_heart(color)
+    if not double:
+        return one
+
+    # Two hearts per row, with clear spacing; exactly two rows = four hearts total.
+    lines = one.splitlines()
+    pair = [line + "　　　" + line for line in lines]
+    return "\n".join(pair + [""] + pair)
+
+
+async def _animate_heart(message_obj, prefix_text="", four_at_end=False):
+    """One triangle cycles for 30s; normal heart then shows four for 30s and freezes."""
+    for frame in range(30):
+        await message_obj.edit(prefix_text + _heart_art(frame))
+        await asyncio.sleep(1)
+
+    if four_at_end:
+        for frame in range(30):
+            await message_obj.edit(prefix_text + _heart_art(frame, double=True))
+            await asyncio.sleep(1)
+        await message_obj.edit(prefix_text + _heart_art(29, double=True, fixed=True))
+    else:
+        await message_obj.edit(prefix_text + _heart_art(29, fixed=True))
+
+def _parse_reaction_emojis(command):
+    """Use a built-in safe palette; the command intentionally takes no arguments."""
+    return ["👍", "❤️", "🔥", "😂", "😢", "👏", "😍"]
+
+
+def _resolve_reaction_message(candidate):
+    """Resolve SPlusPy event wrappers without mistaking message text for a Message."""
+    if candidate is None:
+        return None
+    # In SPlusPy TL Message, .message is the TEXT string, not a nested Message.
+    # Some event wrappers expose the actual message object through that field;
+    # unwrap it only when it really looks like a message object.
+    nested = getattr(candidate, "message", None)
+    if nested is not None and not isinstance(nested, (str, bytes, int, float, bool)):
+        if getattr(nested, "id", None) is not None and (
+            callable(getattr(nested, "react", None)) or getattr(nested, "chat_id", None) is not None
+        ):
+            return nested
+    if getattr(candidate, "id", None) is not None:
+        return candidate
+    if nested is not None and getattr(nested, "id", None) is not None:
+        return nested
+    return candidate
+
+
+async def _apply_reaction(target_message, chat_id, emoji):
+    """Apply a reaction to text, GIF, video, photo, or any supported message."""
+    message = _resolve_reaction_message(target_message)
+    message_id = getattr(message, "id", None)
+    if message_id is None:
+        raise RuntimeError("شناسه پیام برای ثبت ری‌اکشن پیدا نشد.")
+
+    target_chat_id = getattr(message, "chat_id", None) or getattr(target_message, "chat_id", None) or chat_id
+    if target_chat_id is None:
+        raise RuntimeError("شناسه گفتگو برای ثبت ری‌اکشن پیدا نشد.")
+
+    # TL Message.react uses the message's peer and ID and works independently
+    # of whether its media is text, GIF, video, photo, or a document.
+    react_method = getattr(message, "react", None)
+    if callable(react_method):
+        try:
+            result = await react_method(emoji)
+            if result is not False:
+                return True
+        except Exception as exc:
+            logging.debug("Message.react failed; trying Client.send_reaction", exc_info=True)
+            react_error = exc
+        else:
+            react_error = None
+    else:
+        react_error = None
+
+    sender = getattr(client, "send_reaction", None)
+    if callable(sender):
+        try:
+            result = await sender(target_chat_id, int(message_id), emoji)
+            if result is not False:
+                return True
+        except Exception as exc:
+            logging.warning("Client.send_reaction failed for chat=%s message=%s: %s", target_chat_id, message_id, exc, exc_info=True)
+            raise RuntimeError(f"ثبت ری‌اکشن ناموفق بود: {exc}") from exc
+
+    if react_error is not None:
+        raise RuntimeError(f"ثبت ری‌اکشن ناموفق بود: {react_error}") from react_error
+    raise RuntimeError("روش ثبت ری‌اکشن در نسخه فعلی پیام در دسترس نیست.")
+
+
+def _schedule_reaction(target_message, chat_id, emoji=None):
+    """Queue one reaction without holding up the message event handler."""
+    key = str(chat_id)
+    task_set = reaction_tasks.setdefault(key, set())
+    async def runner():
+        try:
+            await _apply_reaction(target_message, chat_id, emoji or random.choice(REACTION_PALETTE))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logging.warning("Automatic reaction failed for chat %s: %s", chat_id, exc_info=True)
+        finally:
+            current = reaction_tasks.get(key)
+            if current is not None:
+                current.discard(asyncio.current_task())
+                if not current:
+                    reaction_tasks.pop(key, None)
+    task = _spawn_task(runner())
+    task_set.add(task)
+    return task
+
+
+def _schedule_read_history(chat_id):
+    """Mark a chat read in the background; never delay the reply path."""
+    async def runner():
+        try:
+            await client.read_chat_history(chat_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logging.debug("سین خودکار این چت ناموفق بود.", exc_info=True)
+    return _spawn_task(runner())
 
 
 @client.on_message()
 async def on_message(client, event):
     try:
-        if not lm.is_active():
-            logging.error("اشتراک معتبر نیست؛ ربات متوقف می‌شود.")
-            try:
-                client.disconnect()
-            except Exception:
-                logging.exception("قطع اتصال ناموفق بود.")
-            return
-
         text = (getattr(event, "raw_text", None) or "").strip()
 
         chat_id = getattr(event, "chat_id", None)
+        incoming_private = _event_is_private(event)
 
         prefix = config["prefix"]
         is_outgoing = bool(getattr(event, "out", False))
+        feature_text = text[len(prefix):].strip() if text.startswith(prefix) else text
 
-        # Commands are handled only for messages sent by this account.
+        # Queue reactions before any moderation/protection handler can return.
+        # This keeps the reaction feature independent from group-protection logic.
+        if not is_outgoing and chat_id is not None and str(chat_id) in reaction_enabled_chats:
+            reaction_target = _resolve_reaction_message(event)
+            if getattr(reaction_target, "id", None) is not None:
+                _schedule_reaction(reaction_target, chat_id)
+
+        # ارسال ❤️: قلب کامل و متقارن، بدون متن؛ رنگ کل قلب هماهنگ عوض می‌شود.
+        if is_outgoing and text.strip() == "❤️":
+            try:
+                await _animate_heart(event, four_at_end=True)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.exception("Heart animation failed")
+            return
+
+        # دستور .قلب عشق همان قلب کامل را همراه متن نشان می‌دهد و رنگش عوض می‌شود.
+        if is_outgoing and text.startswith(prefix) and feature_text == "قلب عشق":
+            try:
+                await _animate_heart(event, "عشق من، این قلب برای تو 💗\n\n")
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.exception("Text heart animation failed")
+            return
+
+        if is_outgoing and text.startswith(prefix) and feature_text.strip() == "ساخت عشق":
+            try:
+                await _typewriter_edit(event, _love_ascii_art())
+            except Exception:
+                logging.exception("Love ASCII art generation failed")
+            return
+
+        if is_outgoing and text.startswith(prefix) and feature_text.strip() in ("ری اکشن", "ری‌اکشن", "ریاکشن"):
+            try:
+                emojis = _parse_reaction_emojis(feature_text)
+                target = await event.get_reply_message()
+                if target is None:
+                    await event.reply("برای شروع، دستور .ری اکشن را روی پیام موردنظر ریپلای کن.")
+                    return
+                if not emojis:
+                    await event.reply("ایموجی‌های پیش‌فرض در دسترس نیستند.")
+                    return
+                await event.reply("⏳ ری‌اکشن در حال فعال‌سازی است...")
+                first_emoji = random.choice(emojis)
+                await _apply_reaction(target, chat_id, first_emoji)
+                reaction_enabled_chats.add(str(chat_id))
+                await event.reply("✅ ری‌اکشن خودکار فعال شد؛ از این پس برای هر پیام جدید در همین گفتگو یک واکنش ثبت می‌شود.\nبرای توقف: .حذف ری اکشن")
+            except Exception:
+                logging.exception("Starting persistent reaction failed")
+                try:
+                    await event.reply("فعال‌سازی ری‌اکشن ناموفق بود؛ گزارش خطا ثبت شد. اگر محدودیت واکنش از سمت سرور باشد، ربات آن را دور نمی‌زند.")
+                except Exception:
+                    pass
+            return
+
+        if is_outgoing and text.startswith(prefix) and feature_text in ("حذف ری اکشن", "حذف ری‌اکشن", "ری اکشن حذف"):
+            await event.reply("⏳ در حال متوقف‌کردن ری‌اکشن...")
+            reaction_enabled_chats.discard(str(chat_id))
+            pending = reaction_tasks.pop(str(chat_id), None)
+            if pending:
+                for task in list(pending):
+                    if not task.done():
+                        task.cancel()
+            await event.reply("✅ ری‌اکشن خودکار این گفتگو متوقف شد." if str(chat_id) not in reaction_enabled_chats else "ری‌اکشن فعال است.")
+            return
+
+        # تمام فرمان‌ها فقط با پیشوند نقطه اجرا می‌شوند؛ متن عادی هرگز فرمان نیست.
         if is_outgoing and text.startswith(prefix):
-            if not config["self_enabled"]:
+            command_text = text[len(prefix):].strip()
+            if command_text.replace("‌", " ").strip() in ("پروفایل کپی", "کپی پروفایل"):
+                try:
+                    reply_msg, sender_id = await _reply_sender_id(event)
+                    if reply_msg is None:
+                        await event.reply("برای کپی پروفایل، اول روی پیام همان شخص ریپلای کن و سپس .کپی پروفایل را بفرست.")
+                        return
+                    if sender_id is None:
+                        sender = getattr(reply_msg, "sender", None)
+                        sender_id = getattr(sender, "id", None) if sender is not None else None
+                    if sender_id is None:
+                        await event.reply("شناسه فرستنده پیام ریپلای‌شده پیدا نشد؛ روی یک پیام مستقیم از همان شخص ریپلای کن.")
+                        return
+
+                    user = getattr(reply_msg, "sender", None)
+                    get_sender = getattr(reply_msg, "get_sender", None)
+                    if callable(get_sender):
+                        try:
+                            resolved = await _maybe_await(get_sender())
+                            if resolved is not None:
+                                user = resolved
+                        except Exception:
+                            logging.debug("Could not resolve sender from replied message", exc_info=True)
+
+                    if user is None:
+                        get_user = getattr(client, "get_user", None)
+                        if callable(get_user):
+                            user = await _maybe_await(get_user(int(sender_id)))
+                    if user is None:
+                        raise RuntimeError("اطلاعات حساب فرستنده از سروش‌پلاس دریافت نشد.")
+
+                    def profile_value(obj, *names):
+                        for name in names:
+                            value = obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
+                            if value not in (None, ""):
+                                return str(value)
+                        return "ندارد"
+
+                    first = profile_value(user, "first_name", "name", "title")
+                    last = profile_value(user, "last_name")
+                    full_name = " ".join(x for x in (first, last) if x != "ندارد") or "بدون نام"
+                    username = profile_value(user, "username")
+                    about = profile_value(user, "about", "bio")
+                    resolved_id = profile_value(user, "id")
+                    if resolved_id == "ندارد":
+                        resolved_id = str(sender_id)
+                    status = profile_value(user, "status")
+                    username_text = username if username == "ندارد" or username.startswith("@") else "@" + username
+                    details = (
+                        "👤 پروفایل کپی‌شده\n"
+                        "━━━━━━━━━━━━━━━━━━\n"
+                        f"نام: {full_name}\n"
+                        f"نام کاربری: {username_text}\n"
+                        f"شناسه: {resolved_id}\n"
+                        f"بیو: {about}\n"
+                        f"وضعیت: {status}"
+                    )
+
+                    me = await _maybe_await(client.get_me())
+                    saved_chat_id = getattr(me, "id", None)
+                    if saved_chat_id is None:
+                        saved_chat_id = "me"
+
+                    sent_photo = False
+                    download_photo = getattr(client, "download_profile_photo", None)
+                    send_file = getattr(client, "send_file", None)
+                    if callable(download_photo) and callable(send_file):
+                        try:
+                            with tempfile.TemporaryDirectory(prefix="nexora_profile_") as tmp_dir:
+                                photo_path = Path(tmp_dir) / "profile_photo.jpg"
+                                downloaded = await _maybe_await(download_photo(user, file=str(photo_path)))
+                                candidate = downloaded if isinstance(downloaded, (str, Path)) else str(photo_path)
+                                if isinstance(downloaded, (bytes, bytearray)):
+                                    photo_path.write_bytes(downloaded)
+                                    candidate = str(photo_path)
+                                if candidate and Path(candidate).is_file() and Path(candidate).stat().st_size:
+                                    await _maybe_await(send_file(saved_chat_id, str(candidate), caption=details))
+                                    sent_photo = True
+                        except Exception:
+                            logging.warning("Profile photo copy failed; sending profile text only.", exc_info=True)
+
+                    if not sent_photo:
+                        await _maybe_await(client.send_message(saved_chat_id, details))
+                    await event.reply("✅ پروفایل شخصی که روی پیامش ریپلای کردی به پیام‌های ذخیره‌شده کپی شد.")
+                except Exception as exc:
+                    logging.exception("Profile copy failed")
+                    try:
+                        await event.reply(f"❌ کپی پروفایل انجام نشد: {exc}")
+                    except Exception:
+                        logging.exception("Could not send profile-copy error reply")
                 return
 
-            command_text = text[len(prefix):].strip()
+            if command_text in ("توقف همگانی", "توقف‌همگانی"):
+                cancelled = 0
+                current_task = asyncio.current_task()
+                for task in list(background_tasks):
+                    if task is not current_task and not task.done():
+                        task.cancel()
+                        cancelled += 1
+                background_tasks.clear()
+                for task_map in (spam_tasks, reaction_tasks, action_tasks):
+                    for task_or_set in list(task_map.values()):
+                        tasks = task_or_set if isinstance(task_or_set, (set, list, tuple)) else (task_or_set,)
+                        for task in list(tasks):
+                            if task and not task.done():
+                                task.cancel()
+                                cancelled += 1
+                    task_map.clear()
+                reaction_enabled_chats.clear()
+                global _scheduler_task
+                if _scheduler_task is not None and not _scheduler_task.done():
+                    _scheduler_task.cancel()
+                    cancelled += 1
+                _scheduler_task = None
+                await stop_banner_loop()
+                await stop_profile_clock(restore=True)
+                await event.reply(f"⛔ توقف همگانی انجام شد؛ {cancelled} کار پس‌زمینه متوقف شد.")
+                return
+            if command_text.startswith("بازی"):
+                game_arg = command_text[len("بازی"):].strip()
+                chat_key = str(chat_id)
+                if game_arg in ("تاس", "dice"):
+                    await event.reply(f"🎲 عدد تاس: {random.randint(1, 6)}")
+                elif game_arg in ("سکه", "شیر یا خط", "coin"):
+                    await event.reply("🪙 " + random.choice(("شیر", "خط")))
+                elif game_arg in ("سنگ کاغذ قیچی", "سنگ‌کاغذ‌قیچی", "rps", "سنگ", "کاغذ", "قیچی") or game_arg.startswith(("سنگ‌کاغذ‌قیچی ", "سنگ کاغذ قیچی ")):
+                    if game_arg.startswith("سنگ‌کاغذ‌قیچی "):
+                        player = game_arg[len("سنگ‌کاغذ‌قیچی "):].strip()
+                    elif game_arg.startswith("سنگ کاغذ قیچی "):
+                        player = game_arg[len("سنگ کاغذ قیچی "):].strip()
+                    else:
+                        player = game_arg if game_arg in ("سنگ", "کاغذ", "قیچی") else ""
+                    if player not in ("سنگ", "کاغذ", "قیچی"):
+                        await event.reply("✊ انتخابت را بنویس: .بازی سنگ‌کاغذ‌قیچی سنگ / کاغذ / قیچی")
+                    else:
+                        bot_choice = random.choice(("سنگ", "کاغذ", "قیچی"))
+                        if player == bot_choice:
+                            result = "مساوی شد!"
+                        elif (player, bot_choice) in (("سنگ", "قیچی"), ("کاغذ", "سنگ"), ("قیچی", "کاغذ")):
+                            result = "تو بردی! 🎉"
+                        else:
+                            result = "این دور من بردم! 😄"
+                        await event.reply(f"تو: {player}\nمن: {bot_choice}\n{result}")
+                elif game_arg in ("حدس", "حدس عدد", "حدس شروع"):
+                    secret = random.randint(1, 100)
+                    game_sessions[chat_key] = secret
+                    await event.reply("🎯 عددی بین ۱ تا ۱۰۰ انتخاب کردم؛ با .بازی حدس ۵۰ حدس بزن!")
+                elif game_arg.startswith("حدس "):
+                    raw_guess = game_arg[len("حدس "):].strip()
+                    if chat_key not in game_sessions:
+                        await event.reply("اول بازی را شروع کن: .بازی حدس")
+                    else:
+                        try:
+                            guess = int(raw_guess)
+                            if not 1 <= guess <= 100:
+                                raise ValueError
+                            secret = game_sessions[chat_key]
+                            if guess == secret:
+                                game_sessions.pop(chat_key, None)
+                                await event.reply("🎉 آفرین! درست حدس زدی. برای دور بعد .بازی حدس")
+                            elif guess < secret:
+                                await event.reply("🔼 عدد من بزرگ‌تره؛ دوباره حدس بزن.")
+                            else:
+                                await event.reply("🔽 عدد من کوچک‌تره؛ دوباره حدس بزن.")
+                        except ValueError:
+                            await event.reply("یک عدد صحیح بین ۱ تا ۱۰۰ وارد کن؛ نمونه: .بازی حدس ۵۰")
+                else:
+                    await event.reply("🎮 بازی‌ها: .بازی حدس، .بازی تاس، .بازی سکه، .بازی سنگ‌کاغذ‌قیچی")
+                return
+            removed_prefixes = ("ماشین حساب", "حساب ", "تبدیل ارز", "قیمت ارز", "ترجمه ", "جستجو ", "متن عکس", "سکوت پیوی", "فیلتر", "ویرایش ", "ویرایش", "help", "راهنما", "توضیحات", "ساعت گروه")
+            if command_text.startswith(removed_prefixes):
+                await event.reply("این دستور در نسخه جدید NEXORA SELF حذف شده است.")
+                return
+            if command_text == "حالت آفلاین روشن":
+                config["offline_mode"] = True
+                answered_chats.clear()
+                save_config()
+                await event.reply("حالت آفلاین روشن شد.")
+                return
+            if command_text == "حالت آفلاین خاموش":
+                config["offline_mode"] = False
+                save_config()
+                await event.reply("حالت آفلاین خاموش شد.")
+                return
+            if command_text.startswith("تنظیم متن حالت آفلاین "):
+                value = command_text[len("تنظیم متن حالت آفلاین "):].strip()
+                if value:
+                    config["offline_text"] = value
+                    save_config()
+                    await event.reply("متن حالت آفلاین ذخیره شد.")
+                else:
+                    await event.reply("متن حالت آفلاین را وارد کن.")
+                return
+
+            if command_text.startswith("آهنگ ") or command_text.startswith("ویدیو "):
+                media_kind, media_path = command_text.split(" ", 1)
+                media_path = media_path.strip().strip('"').strip("'")
+                if not media_path:
+                    await event.reply("مسیر فایل را بعد از دستور وارد کن.")
+                    return
+                path_obj = Path(media_path).expanduser()
+                if not path_obj.is_file():
+                    await event.reply("فایل در این مسیر پیدا نشد.")
+                    return
+                try:
+                    if media_kind == "ویدیو":
+                        await client.send_file(chat_id, str(path_obj), video_note=True)
+                    else:
+                        await client.send_file(chat_id, str(path_obj))
+                    await event.reply("فایل ارسال شد.")
+                except Exception:
+                    logging.exception("ارسال فایل از مسیر ناموفق بود.")
+                    await event.reply("ارسال فایل ناموفق بود؛ گزارش خطا ثبت شد.")
+                return
+
+            if command_text.startswith(("ری اکشن ", "ری‌اکشن ", "ریاکشن ")):
+                await event.reply("برای ری‌اکشن تصادفی، فقط دستور .ری اکشن را بدون ایموجی و با ریپلای بفرست.")
+                return
+
+            if command_text == "تایپ روشن":
+                config["typewriter_enabled"] = True
+                save_config()
+                await event.reply("تایپ تدریجی روشن شد.")
+                return
+            if command_text == "تایپ خاموش":
+                config["typewriter_enabled"] = False
+                save_config()
+                await event.reply("تایپ تدریجی خاموش شد.")
+                return
+
+            if command_text == "ساعت پیام روشن":
+                config["message_clock_enabled"] = True
+                save_config()
+                await event.reply("ساعت پیام روشن شد؛ زمان به ابتدای پیام‌های خروجی اضافه می‌شود.")
+                return
+
+            if command_text == "ساعت پیام خاموش":
+                config["message_clock_enabled"] = False
+                save_config()
+                await event.reply("ساعت پیام خاموش شد.")
+                return
+
+            if command_text.startswith("لقب ") or command_text == "لقب‌ها":
+                nicknames = config.setdefault("nicknames", {})
+                sub = command_text[3:].strip() if command_text != "لقب‌ها" else "فهرست"
+                if sub == "فهرست":
+                    listing = "\n".join(f"• {uid}: {name}" for uid, name in nicknames.items())
+                    await event.reply("لقب‌های ذخیره‌شده:\n" + (listing or "فهرست خالی است."))
+                elif sub == "پاکسازی":
+                    config["nicknames"] = {}
+                    save_config()
+                    await event.reply("همه لقب‌های ذخیره‌شده پاک شدند.")
+                elif sub.startswith("افزودن "):
+                    reply_msg, uid = await _reply_sender_id(event)
+                    name = sub[len("افزودن "):].strip()
+                    if uid is None or not name:
+                        await event.reply("روی پیام شخص ریپلای کن و بنویس: لقب افزودن نام دلخواه")
+                    else:
+                        nicknames[str(uid)] = name[:64]
+                        save_config()
+                        await event.reply(f"لقب «{name[:64]}» برای شناسه {uid} ذخیره شد.")
+                elif sub == "حذف":
+                    reply_msg, uid = await _reply_sender_id(event)
+                    if uid is None:
+                        await event.reply("برای حذف لقب، روی پیام همان شخص ریپلای کن.")
+                    elif nicknames.pop(str(uid), None) is None:
+                        await event.reply("برای این شخص لقبی ذخیره نشده است.")
+                    else:
+                        save_config()
+                        await event.reply("لقب این شخص حذف شد.")
+                else:
+                    await event.reply("دستورها: لقب افزودن نام (با ریپلای)، لقب حذف (با ریپلای)، لقب‌ها، لقب پاکسازی")
+                return
+
+            if command_text == "زمان‌بندی پاکسازی" or command_text == "زمانبندی پاکسازی":
+                config["scheduled_messages"] = []
+                save_config()
+                await event.reply("همه پیام‌های زمان‌بندی‌شده لغو شدند.")
+                return
+
+            if command_text.startswith("زمان‌بندی ") or command_text.startswith("زمانبندی "):
+                raw = command_text.split(" ", 1)[1].strip()
+                parts_job = raw.split(maxsplit=3)
+                if len(parts_job) < 4:
+                    await event.reply("فرمت: زمان‌بندی 2026-12-13 19:30 @user متن پیام\nبرای گروه: g:@group")
+                    return
+                date_part, time_part, target, message_body = parts_job
+                try:
+                    send_at = datetime.strptime(date_part + " " + time_part, "%Y-%m-%d %H:%M").replace(tzinfo=TEHRAN_TZ)
+                    if send_at <= iran_now():
+                        raise ValueError("زمان باید در آینده باشد.")
+                    if not (target.startswith("@") or target.startswith("g:@")):
+                        raise ValueError("مقصد باید @username یا g:@group باشد.")
+                    target_value = target[2:] if target.startswith("g:") else target
+                    if not message_body.strip():
+                        raise ValueError("متن پیام خالی است.")
+                    job = {"send_at": send_at.isoformat(), "target": target_value, "message": message_body.strip()}
+                    config.setdefault("scheduled_messages", []).append(job)
+                    save_config()
+                    start_scheduler()
+                    await event.reply("پیام زمان‌بندی شد. برای لغو همه پیام‌های زمان‌بندی‌شده: زمان‌بندی پاکسازی")
+                except Exception as exc:
+                    await event.reply(f"زمان‌بندی انجام نشد: {exc}")
+                return
 
             if command_text == "اطلاعات" or command_text.startswith("اطلاعات "):
                 parts = command_text.split(maxsplit=1)
@@ -499,279 +1423,167 @@ async def on_message(client, event):
 
                 return
 
-            # دستورات بنر خودکار
-            if command_text == "بنر" or command_text.startswith("بنر "):
-                banner_command = command_text[len("بنر"):].strip()
-                group_id = getattr(event, "chat_id", None)
-
-                is_group = getattr(event, "is_group", False)
-                if callable(is_group):
-                    try:
-                        is_group = is_group()
-                    except Exception:
-                        is_group = False
-
-                if banner_command in (
-                    "پیوی افزودن",
-                    "پیوی حذف",
-                    "پیوی لیست",
-                    "پیوی پاکسازی",
-                ):
-                    is_private = getattr(event, "is_private", False)
-                    if callable(is_private):
-                        try:
-                            is_private = is_private()
-                        except Exception:
-                            is_private = False
-
-                    if not is_private or group_id is None:
+            # ارسال همگانی یک‌باره از پیام‌های ذخیره‌شده؛ بخش اسپم دست‌نخورده است.
+            if command_text in ("همگانی", "ارسال همگانی"):
+                try:
+                    me = await client.get_me()
+                    my_id = getattr(me, "id", None)
+                    saved_chat_ids = {str(my_id), "me"}
+                    if not is_outgoing or my_id is None or str(chat_id) not in saved_chat_ids:
                         await event.reply(
-                            "این دستور را داخل پیوی مخاطب اجرا کن، نه گروه."
+                            "برای ارسال همگانی، متن را در پیام‌های ذخیره‌شده بنویس؛ "
+                            "سپس روی همان متن ریپلای کن و دستور «ارسال همگانی» را بفرست."
                         )
                         return
 
-                    users = config.setdefault("private_banner_users", [])
-                    current_id = str(group_id)
-                    users = [str(uid) for uid in users]
-
-                    if banner_command == "پیوی افزودن":
-                        if current_id in users:
-                            await event.reply(
-                                "این پیوی از قبل در فهرست وجود دارد."
-                            )
-                        else:
-                            users.append(current_id)
-                            config["private_banner_users"] = users
-                            save_config()
-                            await event.reply(
-                                "این پیوی به فهرست ارسال بنر اضافه شد."
-                            )
-
-                    elif banner_command == "پیوی حذف":
-                        if current_id not in users:
-                            await event.reply(
-                                "این پیوی در فهرست وجود ندارد."
-                            )
-                        else:
-                            config["private_banner_users"] = [
-                                uid for uid in users if uid != current_id
-                            ]
-                            save_config()
-                            await event.reply(
-                                "این پیوی از فهرست ارسال بنر حذف شد."
-                            )
-
-                    elif banner_command == "پیوی لیست":
-                        await event.reply(
-                            f"تعداد پیوی‌های ثبت‌شده: {len(users)}"
-                        )
-
-                    elif banner_command == "پیوی پاکسازی":
-                        config["private_banner_users"] = []
-                        save_config()
-                        await event.reply(
-                            "فهرست پیوی‌های ثبت‌شده پاک شد."
-                        )
-
-                    return
-
-                if banner_command == "پیوی ارسال":
-                    users = list(config.get("private_banner_users", []))
-                    reply_message = None
                     get_reply = getattr(event, "get_reply_message", None)
-
-                    if callable(get_reply):
-                        try:
-                            reply_message = await get_reply()
-                        except Exception:
-                            logging.exception("خواندن پیام ریپلای‌شده ناموفق بود.")
-
+                    reply_message = await get_reply() if callable(get_reply) else None
+                    if reply_message is None:
+                        reply_message = getattr(event, "reply_to_message", None)
                     message = ""
                     if reply_message is not None:
                         message = (
                             getattr(reply_message, "raw_text", None)
                             or getattr(reply_message, "message", None)
+                            or getattr(reply_message, "text", None)
                             or ""
                         ).strip()
 
                     if not message:
                         await event.reply(
-                            "روی یک پیام متنی ریپلای کن و بنویس: .بنر پیوی ارسال"
+                            "متن قابل‌ارسالی پیدا نشد. در پیام‌های ذخیره‌شده روی پیام متنی ریپلای کن."
                         )
-                    elif not users:
-                        await event.reply(
-                            "فهرست گیرنده‌ها خالی است؛ کاربران باید ابتدا "
-                            ".پیوی عضویت را در پیوی حساب بفرستند."
-                        )
-                    else:
-                        sent = 0
-                        failed = 0
-                        await event.reply(
-                            f"ارسال به {len(users)} عضو شروع شد؛ لطفاً صبر کن."
-                        )
+                        return
 
-                        for uid in users:
-                            try:
-                                await client.send_message(int(uid), message)
-                                sent += 1
-                            except asyncio.CancelledError:
-                                raise
-                            except Exception:
-                                failed += 1
-                                logging.warning(
-                                    "ارسال بنر پیوی به شناسه %s ناموفق بود.",
-                                    uid
-                                )
-                            await asyncio.sleep(1)
+                    recipients = []
+                    seen_chat_ids = {str(my_id)}  # پیام‌های ذخیره‌شده هرگز گیرنده نیستند.
+                    async for dialog in client.iter_dialogs():
+                        entity = getattr(dialog, "entity", None)
+                        dialog_id = getattr(dialog, "id", None) or getattr(entity, "id", None)
+                        if dialog_id is None or entity is None:
+                            continue
+                        key = str(dialog_id)
+                        if key in seen_chat_ids:
+                            continue
 
-                        await event.reply(
-                            "گزارش ارسال بنر پیوی\n"
-                            f"موفق: {sent}\n"
-                            f"ناموفق: {failed}"
+                        entity_name = entity.__class__.__name__.lower()
+                        is_bot = bool(getattr(entity, "bot", False))
+                        is_user = (
+                            entity_name == "user"
+                            or getattr(entity, "is_user", False)
                         )
+                        is_group = (
+                            entity_name == "chat"
+                            or bool(getattr(entity, "megagroup", False))
+                            or bool(getattr(entity, "is_group", False))
+                        )
+                        # کانال‌های صرفاً پخشی و ربات‌ها جزو گروه/پیوی مقصد نیستند.
+                        if is_bot or not (is_user or is_group):
+                            continue
+                        seen_chat_ids.add(key)
+                        recipients.append(dialog_id)
 
-                elif banner_command == "پیوی وضعیت":
-                    users = config.get("private_banner_users", [])
-                    await event.reply(
-                        "وضعیت بنر پیوی\\n"
-                        f"تعداد اعضای مجاز: {len(users)}"
+                    if not recipients:
+                        await event.reply("هیچ پیوی یا گروه قابل‌ارسالی در فهرست گفتگوها پیدا نشد.")
+                        return
+
+                    status_message = await event.reply(
+                        f"ارسال همگانی در حال انجام است...\n"
+                        f"تعداد مقصدها: {len(recipients)}\n"
+                        "برای هر پیوی و گروه فقط یک پیام ارسال می‌شود."
                     )
-
-                elif banner_command == "تنظیم":
-                    reply_message = None
-                    get_reply = getattr(event, "get_reply_message", None)
-
-                    if callable(get_reply):
+                    sent = 0
+                    failed = 0
+                    for recipient_id in recipients:
                         try:
-                            reply_message = await get_reply()
+                            await client.send_message(recipient_id, message)
+                            sent += 1
+                        except asyncio.CancelledError:
+                            raise
                         except Exception:
-                            logging.exception("دریافت پیام ریپلای‌شده ناموفق بود.")
+                            failed += 1
+                            logging.warning(
+                                "ارسال همگانی به گفتگو %s ناموفق بود.", recipient_id,
+                                exc_info=True
+                            )
+                        await asyncio.sleep(1)
 
+                    final_report = (
+                        "گزارش ارسال همگانی\n"
+                        f"موفق: {sent}\n"
+                        f"ناموفق: {failed}\n"
+                        f"کل مقصدها: {len(recipients)}"
+                    )
+                    status_edit = getattr(status_message, "edit", None)
+                    if callable(status_edit):
+                        try:
+                            await status_edit(final_report)
+                        except Exception:
+                            logging.warning("ویرایش پیام وضعیت ارسال همگانی پشتیبانی نشد؛ گزارش جداگانه ارسال می‌شود.", exc_info=True)
+                            await event.reply(final_report)
+                    else:
+                        await event.reply(final_report)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logging.exception("ارسال همگانی ناموفق بود.")
+                    await event.reply(
+                        "ارسال همگانی به‌دلیل خطای دریافت گفتگوها یا API متوقف شد؛ "
+                        "گزارش خطا در لاگ ثبت شد."
+                    )
+                return
+
+            # بنر: تنظیم متن، فاصله و ارسال برای همه گروه‌های عضو‌شده.
+            if command_text == "بنر" or command_text.startswith("بنر "):
+                banner_command = command_text[len("بنر"):].strip()
+                if banner_command == "تنظیم":
+                    get_reply = getattr(event, "get_reply_message", None)
+                    reply_message = await get_reply() if callable(get_reply) else None
+                    if reply_message is None:
+                        reply_message = getattr(event, "reply_to_message", None)
                     banner_text = ""
                     if reply_message is not None:
-                        banner_text = (
-                            getattr(reply_message, "raw_text", None)
-                            or getattr(reply_message, "message", None)
-                            or ""
-                        ).strip()
-
+                        banner_text = (getattr(reply_message, "raw_text", None)
+                                       or getattr(reply_message, "message", None) or "").strip()
                     if not banner_text:
-                        await event.reply(
-                            "روی یک پیام متنی ریپلای کن و بنویس: .بنر تنظیم"
-                        )
+                        await event.reply("روی متن بنر ریپلای کن و دستور .بنر تنظیم را بفرست.")
                     else:
                         config["banner_text"] = banner_text
                         save_config()
                         await event.reply("متن بنر ذخیره شد.")
-
-                elif banner_command.startswith("فاصله "):
-                    value = banner_command[len("فاصله "):].strip()
-                    try:
-                        minutes = int(value)
-                        if not 1 <= minutes <= 10080:
-                            raise ValueError
-                        config["banner_interval_minutes"] = minutes
-                        save_config()
-                        await event.reply(
-                            f"فاصله ارسال بنر روی {minutes} دقیقه تنظیم شد."
-                        )
-                    except ValueError:
-                        await event.reply(
-                            "فاصله باید عددی بین ۱ تا ۱۰۰۸۰ دقیقه باشد."
-                        )
-
-                elif banner_command == "گروه افزودن":
-                    if not is_group or group_id is None:
-                        await event.reply(
-                            "برای افزودن گروه، این دستور را داخل همان گروه اجرا کن."
-                        )
-                    else:
-                        groups = config.setdefault("banner_groups", [])
-                        group_id = str(group_id)
-                        if group_id in [str(item) for item in groups]:
-                            await event.reply("این گروه از قبل مجاز است.")
-                        else:
-                            groups.append(group_id)
-                            save_config()
-                            await event.reply(
-                                "این گروه به فهرست مجاز بنر اضافه شد."
-                            )
-
-                elif banner_command == "گروه حذف":
-                    if not is_group or group_id is None:
-                        await event.reply(
-                            "برای حذف گروه، این دستور را داخل همان گروه اجرا کن."
-                        )
-                    else:
-                        group_id = str(group_id)
-                        groups = config.setdefault("banner_groups", [])
-                        updated = [
-                            item for item in groups if str(item) != group_id
-                        ]
-                        if len(updated) == len(groups):
-                            await event.reply("این گروه در فهرست مجاز نیست.")
-                        else:
-                            config["banner_groups"] = updated
-                            save_config()
-                            await event.reply(
-                                "این گروه از فهرست مجاز بنر حذف شد."
-                            )
-
-                elif banner_command == "گروه‌ها":
-                    groups = config.get("banner_groups", [])
-                    listing = "\n".join(f"• {item}" for item in groups)
-                    await event.reply(
-                        "گروه‌های مجاز بنر:\n"
-                        + (listing or "هنوز گروهی مجاز نشده است.")
-                    )
-
                 elif banner_command == "روشن":
                     if not str(config.get("banner_text", "")).strip():
-                        await event.reply(
-                            "ابتدا متن را با ریپلای و دستور .بنر تنظیم مشخص کن."
-                        )
-                    elif not config.get("banner_groups", []):
-                        await event.reply(
-                            "ابتدا داخل گروه موردنظر دستور .بنر گروه افزودن را اجرا کن."
-                        )
+                        await event.reply("اول متن را با ریپلای و دستور .بنر تنظیم ذخیره کن.")
                     else:
                         config["banner_enabled"] = True
                         save_config()
-                        started = await start_banner_loop()
-                        if started:
-                            await event.reply(
-                                "ارسال خودکار بنر روشن شد. فقط گروه‌های مجاز هدف هستند."
-                            )
+                        if await start_banner_loop():
+                            await event.reply("بنر روشن شد و برای همه گروه‌هایی که حساب عضو آن‌هاست ارسال می‌شود.")
                         else:
                             config["banner_enabled"] = False
                             save_config()
-                            await event.reply("چرخه بنر شروع نشد؛ تنظیمات را بررسی کن.")
-
+                            await event.reply("چرخه بنر شروع نشد؛ متن بنر را بررسی کن.")
                 elif banner_command == "خاموش":
                     await stop_banner_loop()
                     await event.reply("ارسال خودکار بنر خاموش شد.")
-
-                elif banner_command == "وضعیت":
-                    await event.reply(
-                        "وضعیت بنر خودکار\n"
-                        f"وضعیت: {'روشن' if config.get('banner_enabled') else 'خاموش'}\n"
-                        f"فاصله: {config.get('banner_interval_minutes', 60)} دقیقه\n"
-                        f"تعداد گروه‌های مجاز: {len(config.get('banner_groups', []))}\n"
-                        f"متن تنظیم شده: {'بله' if config.get('banner_text') else 'خیر'}"
-                    )
-
+                elif banner_command.startswith("فاصله "):
+                    raw = banner_command[len("فاصله "):].strip()
+                    match = re.fullmatch(r"(\d+)\s*(ثانیه|ثانیه‌ای|دقیقه|دقیقه‌ای)?", raw)
+                    if not match:
+                        await event.reply("فرمت: .بنر فاصله ۳۰ ثانیه یا .بنر فاصله ۵ دقیقه")
+                    else:
+                        amount = int(match.group(1))
+                        unit = match.group(2) or "دقیقه"
+                        seconds = amount * (60 if unit.startswith("دقیقه") else 1)
+                        if not 10 <= seconds <= 30 * 24 * 60 * 60:
+                            await event.reply("فاصله باید حداقل ۱۰ ثانیه و حداکثر ۳۰ روز باشد.")
+                        else:
+                            config["banner_interval_seconds"] = seconds
+                            save_config()
+                            shown = f"{amount} {'دقیقه' if unit.startswith('دقیقه') else 'ثانیه'}"
+                            await event.reply(f"فاصله ارسال بنر روی {shown} تنظیم شد.")
                 else:
-                    await event.reply(
-                        "دستورهای بنر:\n"
-                        ".بنر تنظیم (با ریپلای به پیام متنی)\n"
-                        ".بنر فاصله ۳۰\n"
-                        ".بنر گروه افزودن (داخل گروه)\n"
-                        ".بنر گروه حذف (داخل گروه)\n"
-                        ".بنر گروه‌ها\n"
-                        ".بنر روشن\n"
-                        ".بنر خاموش\n"
-                        ".بنر وضعیت"
-                    )
+                    await event.reply("فقط این دستورها فعال‌اند:\n.بنر تنظیم (با ریپلای)\n.بنر روشن\n.بنر فاصله ۳۰ ثانیه / .بنر فاصله ۵ دقیقه\n.بنر خاموش")
                 return
 
             # LOVE_FEATURE_V1: تنظیمات عشق
@@ -872,7 +1684,7 @@ async def on_message(client, event):
                 else:
                     lines = ["💗 فهرست افراد انتخاب‌شده:"]
                     lines.extend(f"{i}. {uid}" for i, uid in enumerate(targets, 1))
-                    await event.reply("\\n".join(lines))
+                    await event.reply("\n".join(lines))
                 return
 
             elif command_text == "عشق حذف":
@@ -954,10 +1766,10 @@ async def on_message(client, event):
                     targets.append(old_id)
                 targets = list(dict.fromkeys(str(x) for x in targets if str(x).strip()))
                 await event.reply(
-                    "وضعیت قابلیت عشق\\n"
-                    f"فعال: {'بله' if config.get('love_enabled') else 'خیر'}\\n"
-                    f"تعداد افراد انتخاب‌شده: {len(targets)}\\n"
-                    f"شناسه‌ها: {', '.join(targets) if targets else 'انتخاب نشده'}\\n"
+                    "وضعیت قابلیت عشق\n"
+                    f"فعال: {'بله' if config.get('love_enabled') else 'خیر'}\n"
+                    f"تعداد افراد انتخاب‌شده: {len(targets)}\n"
+                    f"شناسه‌ها: {', '.join(targets) if targets else 'انتخاب نشده'}\n"
                     f"تعداد پیام‌ها: {len(load_love_messages())}"
                 )
                 return
@@ -989,9 +1801,13 @@ async def on_message(client, event):
                 if callable(get_reply):
                     try:
                         reply_message = await get_reply()
-                    except Exception:
-                        logging.exception("دریافت پیام ریپلای‌شده ناموفق بود.")
+                    except Exception as e:
+                        print("خطا در دریافت پیام ریپلای‌شده:", repr(e))
 
+                if reply_message is None:
+                    base_message = getattr(event, "message", None)
+                    if base_message is not None:
+                        reply_message = getattr(base_message, "reply_to_message", None)
 
                 if reply_message is None:
                     await event.reply(
@@ -999,11 +1815,11 @@ async def on_message(client, event):
                     )
                     return
 
-                uid = getattr(reply_message, "sender_id", None)
+                sender = getattr(reply_message, "sender", None)
+                uid = getattr(sender, "id", None)
 
                 if uid is None:
-                    sender = getattr(reply_message, "sender", None)
-                    uid = getattr(sender, "id", None)
+                    uid = getattr(reply_message, "sender_id", None)
 
                 if uid is None:
                     await event.reply(
@@ -1015,11 +1831,14 @@ async def on_message(client, event):
 
                 if command_text == "تنظیم دشمن":
                     if enemy_feature.add_enemy(uid):
-                        await event.reply(f"کاربر {uid} به فهرست دشمن‌ها اضافه شد.")
+                        global ENEMY_IDS
+                        ENEMY_IDS = ENEMY_IDS | {uid}
+                        await event.reply("یه خار کونی مادر جنده به لیست گایش‌ها پیوست 👺✨")
                     else:
                         await event.reply("این کاربر قبلاً ثبت شده است.")
                 else:
                     if enemy_feature.remove_enemy(uid):
+                        ENEMY_IDS = ENEMY_IDS - {uid}
                         await event.reply(f"کاربر {uid} از فهرست دشمن‌ها حذف شد.")
                     else:
                         await event.reply("این کاربر در فهرست دشمن‌ها نیست.")
@@ -1028,33 +1847,49 @@ async def on_message(client, event):
             elif command_text == "لیست دشمن":
                 enemies = enemy_data["enemies"]
                 listing = "\n".join(f"• {uid}" for uid in enemies)
-                await event.reply("فهرست دشمن‌ها:\n" + (listing or "لیست خالی است."))
+                await event.reply("لیست گایش‌ها:\n" + (listing or "لیست خالی است."))
                 return
 
-            elif command_text.startswith("افزودن فحش "):
-                phrase = command_text[len("افزودن فحش "):].strip()
-                if enemy_feature.add_phrase(phrase):
-                    await event.reply("متن به فهرست پاسخ‌ها اضافه شد.")
+            elif command_text == "افزودن فحش":
+                reply_message, _ = await _reply_sender_id(event)
+                phrase = (getattr(reply_message, "raw_text", None) or "").strip() if reply_message else ""
+                if not phrase:
+                    await event.reply("برای افزودن فحش، روی یک پیام متنی ریپلای کن و دستور «افزودن فحش» را بفرست.")
+                elif enemy_feature.add_phrase(phrase):
+                    await event.reply("✅ متن با موفقیت به لیست فحش‌ها اضافه شد.")
                 else:
-                    await event.reply("متن خالی است یا قبلاً ثبت شده.")
+                    await event.reply("این متن قبلاً توی لیست فحش‌ها هست.")
                 return
 
             elif command_text.startswith("حذف فحش "):
                 phrase = command_text[len("حذف فحش "):].strip()
                 if enemy_feature.remove_phrase(phrase):
-                    await event.reply("متن از فهرست پاسخ‌ها حذف شد.")
+                    await event.reply("متن از لیست فحش‌ها حذف شد.")
                 else:
                     await event.reply("این متن در فهرست وجود ندارد.")
                 return
 
             elif command_text == "لیست فحش":
                 phrases = enemy_data["phrases"]
+                if not phrases:
+                    await event.reply("هنوز متنی اضافه نشده است.")
+                    return
+
                 listing = "\n".join(
                     f"{i}. {phrase}" for i, phrase in enumerate(phrases, 1)
                 )
-                await event.reply(
-                    "فهرست متن‌ها:\n" + (listing or "هنوز متنی اضافه نشده است.")
-                )
+
+                # پیام‌ها را کوتاه می‌کنیم تا خطای INVALID_INPUT ندهد.
+                limit = 2500
+                chunks = [
+                    listing[i:i + limit]
+                    for i in range(0, len(listing), limit)
+                ]
+
+                for page, chunk in enumerate(chunks, 1):
+                    await event.reply(
+                        f"فهرست فحش | بخش {page}/{len(chunks)}\n{chunk}"
+                    )
                 return
 
             elif command_text == "پاکسازی فحش":
@@ -1064,58 +1899,195 @@ async def on_message(client, event):
 
             elif command_text == "فحش روشن":
                 enemy_feature.set_enabled(True)
-                await event.reply("پاسخ خودکار دشمن‌ها روشن شد.")
+                await event.reply("ارسال دستی فحش فعال شد؛ برای ارسال باید روی پیام فرد ریپلای کنی و «فحش ارسال» را بزنی.")
                 return
 
             elif command_text == "فحش خاموش":
                 enemy_feature.set_enabled(False)
-                await event.reply("پاسخ خودکار دشمن‌ها خاموش شد.")
+                await event.reply("ارسال دستی فحش غیرفعال شد.")
+                return
+
+            elif command_text == "فحش ارسال":
+                if not enemy_feature.data.get("enabled", False):
+                    await event.reply("ابتدا ارسال دستی را با «فحش روشن» فعال کن.")
+                    return
+                target_message = await event.get_reply_message()
+                if target_message is None:
+                    await event.reply("برای ارسال، روی پیام فرد موردنظر ریپلای کن و «فحش ارسال» را بفرست.")
+                    return
+                phrase = enemy_feature.random_phrase()
+                if not phrase:
+                    await event.reply("فهرست فحش خالی است؛ ابتدا با «افزودن فحش» متن اضافه کن.")
+                    return
+                target_message_id = getattr(target_message, "id", None)
+                if target_message_id is None:
+                    await event.reply("شناسه پیام هدف دریافت نشد؛ ارسال انجام نشد.")
+                    return
+                try:
+                    await client.send_message(chat_id, phrase, reply_to=target_message_id)
+                    await event.reply("پیام انتخاب‌شده برای همان فرد ارسال شد.")
+                except Exception:
+                    logging.exception("Manual profanity send failed")
+                    await event.reply("ارسال انجام نشد؛ جزئیات خطا در گزارش برنامه ثبت شد.")
                 return
 
             elif command_text == "وضعیت دشمن":
                 await event.reply(
                     "وضعیت دشمن‌ها\n"
-                    f"پاسخ خودکار: {'روشن' if enemy_data['enabled'] else 'خاموش'}\n"
+                    f"ارسال دستی: {'روشن' if enemy_data['enabled'] else 'خاموش'}\n"
                     f"تعداد دشمن‌ها: {len(enemy_data['enemies'])}\n"
                     f"تعداد متن‌ها: {len(enemy_data['phrases'])}"
                 )
                 return
 
-            # SAVE_MESSAGE_HANDLER
+            if command_text.startswith("ویرایش "):
+                new_text = command_text[len("ویرایش "):].strip()
+                reply_msg, _ = await _reply_sender_id(event)
+                if reply_msg is None or not new_text:
+                    await event.reply("روی پیام خودت ریپلای کن و بنویس: ویرایش متن جدید")
+                    return
+                try:
+                    edit_method = getattr(reply_msg, "edit", None)
+                    if not callable(edit_method):
+                        raise RuntimeError("نسخه فعلی API ویرایش پیام را در این پیام ارائه نمی‌کند.")
+                    await edit_method(new_text)
+                    await event.reply("پیام ویرایش شد.")
+                except Exception as exc:
+                    await event.reply(f"ویرایش پیام ناموفق بود: {exc}")
+                return
+
+            if command_text.startswith("پاکسازی "):
+                mode = command_text[len("پاکسازی "):].strip()
+                if mode not in ("همه",) and not mode:
+                    await event.reply("فرمت: پاکسازی همه یا پاکسازی کلمه‌موردنظر")
+                    return
+                try:
+                    messages = await client.get_messages(chat_id, limit=100)
+                    own_ids = []
+                    for item in messages or []:
+                        own = bool(getattr(item, "out", False))
+                        body = getattr(item, "raw_text", None) or getattr(item, "message", None) or ""
+                        if own and (mode == "همه" or mode.casefold() in body.casefold()):
+                            mid = getattr(item, "id", None)
+                            if mid is not None:
+                                own_ids.append(mid)
+                    if own_ids:
+                        await client.delete_messages(chat_id, own_ids)
+                    await event.reply(f"تعداد {len(own_ids)} پیام خودت حذف شد.")
+                except Exception as exc:
+                    await event.reply(f"پاکسازی ناموفق بود: {exc}")
+                return
+
+
+
+            if command_text.startswith("قالب "):
+                parts = command_text[len("قالب "):].strip().lower().split()
+                modes = _active_format_modes()
+                if parts in (["خاموش"], ["off"]):
+                    modes = []
+                    await event.reply("همه قالب‌های پیام خاموش شدند.")
+                elif len(parts) == 2 and parts[0] in ("روشن", "خاموش") and parts[1] in ("bold", "mono", "quote"):
+                    selected = parts[1]
+                    if parts[0] == "روشن" and selected not in modes:
+                        modes.append(selected)
+                    elif parts[0] == "خاموش":
+                        modes = [m for m in modes if m != selected]
+                    await event.reply(f"قالب‌های فعال: {', '.join(modes) if modes else 'هیچ‌کدام'}")
+                else:
+                    await event.reply("فرمت: قالب روشن bold|mono|quote یا قالب خاموش bold|mono|quote یا قالب خاموش")
+                    return
+                config["format_modes"] = modes
+                config["format_mode"] = "off" if not modes else ",".join(modes)
+                save_config()
+                return
+
+            # SAVE_MESSAGE_HANDLER — restored original GIF implementation unchanged.
             if command_text.strip() == "سیو گیف":
                 reply_msg = await event.get_reply_message()
                 if not reply_msg:
-                    await event.reply("برای ذخیره گیف، روی گیف ریپلای کن.")
+                    await event.reply("برای ذخیره گیف، روی همان گیف ریپلای کن.")
                     return
                 try:
                     if not getattr(reply_msg, "gif", None):
-                        await event.reply("پیام انتخاب‌شده یک گیف متحرک نیست.")
+                        await event.reply("پیام انتخاب‌شده گیف نیست.")
                         return
                     me = await client.get_me()
                     await client.send_file(me.id, reply_msg.media)
-                    await event.reply("گیف با موفقیت در پیام‌های ذخیره‌شده قرار گرفت.")
+                    await event.reply("گیف با موفقیت به پیام‌های ذخیره‌شده منتقل شد. ✅")
                 except Exception:
                     logging.exception("Save GIF failed")
-                    await event.reply("ذخیره گیف ناموفق بود؛ خطا در ترموکس ثبت شد.")
+                    await event.reply("ذخیره گیف ناموفق بود؛ خطا در گزارش برنامه ثبت شد.")
+                return
+
+            # Shared media-save commands: keep the original GIF handler above untouched.
+            save_media_commands = {
+                "ذخیره ویدیو مسیج": "ویدیو مسیج",
+                "سیو ویدیو مسیج": "ویدیو مسیج",
+                "ذخیره گیف": "گیف",
+                "سیو گیف": "گیف",
+                "ذخیره ویدیو": "ویدیو",
+                "سیو ویدیو": "ویدیو",
+                "ذخیره فیلم": "فیلم",
+                "سیو فیلم": "فیلم",
+                "ذخیره عکس": "عکس",
+                "سیو عکس": "عکس",
+                "ذخیره فایل": "فایل",
+                "سیو فایل": "فایل",
+                "ذخیره آهنگ": "آهنگ",
+                "سیو آهنگ": "آهنگ",
+            }
+            if command_text.strip() in ("ذخیره متن", "سیو متن"):
+                reply_msg = await event.get_reply_message()
+                if reply_msg is None:
+                    await event.reply("برای ذخیره متن، روی پیام متنی ریپلای کن.")
+                    return
+                body = (getattr(reply_msg, "raw_text", None) or getattr(reply_msg, "message", None) or "").strip()
+                if not body:
+                    await event.reply("پیام انتخاب‌شده متن ندارد.")
+                    return
+                try:
+                    me = await client.get_me()
+                    await client.send_message(me.id, body)
+                    await event.reply("متن با موفقیت به پیام‌های ذخیره‌شده منتقل شد. ✅")
+                except Exception:
+                    logging.exception("Save text failed")
+                    await event.reply("ذخیره متن ناموفق بود؛ خطا در گزارش برنامه ثبت شد.")
+                return
+
+            save_media_kind = save_media_commands.get(command_text.strip())
+            if save_media_kind:
+                reply_msg = await event.get_reply_message()
+                if not reply_msg:
+                    await event.reply(f"برای ذخیره {save_media_kind}، روی همان پیام ریپلای کن.")
+                    return
+                try:
+                    if not getattr(reply_msg, "media", None):
+                        await event.reply("پیام انتخاب‌شده رسانه یا فایل قابل ذخیره ندارد.")
+                        return
+                    me = await client.get_me()
+                    # Reuse the original GIF save/send pattern; keep video notes round.
+                    if save_media_kind == "ویدیو مسیج":
+                        await client.send_file(me.id, reply_msg.media, video_note=True)
+                    else:
+                        await client.send_file(me.id, reply_msg.media)
+                    await event.reply(f"{save_media_kind.capitalize()} با موفقیت به پیام‌های ذخیره‌شده منتقل شد. ✅")
+                except Exception:
+                    logging.exception("Save media failed: %s", save_media_kind)
+                    await event.reply(f"ذخیره {save_media_kind} ناموفق بود؛ جزئیات در گزارش برنامه ثبت شد.")
                 return
 
             if command_text.strip() == "سیو":
                 reply_msg = await event.get_reply_message()
-
                 if not reply_msg:
                     await event.reply("برای ذخیره، روی پیام موردنظر ریپلای کن.")
                     return
-
                 try:
                     me = await client.get_me()
-                    if reply_msg.text:
-                        await client.send_message(me.id, reply_msg.text)
-                        await event.reply("متن پیام در پیام‌های ذخیره‌شده ارسال شد.")
-                    else:
-                        await event.reply("این پیام متنی نیست؛ ذخیره فایل نیازمند بررسی جداگانه است.")
+                    await client.forward_messages(me.id, reply_msg)
+                    await event.reply("پیام کامل، شامل متن، کپشن و رسانه، در پیام‌های ذخیره‌شده ارسال شد.")
                 except Exception:
                     logging.exception("Save message failed")
-                    await event.reply("ذخیره پیام ناموفق بود؛ خطا در ترموکس ثبت شد.")
+                    await event.reply("ذخیره پیام ناموفق بود؛ خطا در گزارش برنامه ثبت شد.")
                 return
 
             # UNIFIED_SPAM_HANDLER
@@ -1216,50 +2188,55 @@ async def on_message(client, event):
                 return
 
             parts = text.split(maxsplit=1)
-            command = parts[0][len(prefix):].lower()
+            command_token = parts[0]
+            if command_token.startswith(prefix):
+                command_token = command_token[len(prefix):]
+            command = command_token.lower()
             argument = parts[1].strip() if len(parts) > 1 else ""
 
-            aliases = {
-                "پنل": "help",
-                "راهنما": "help",
-                "پینگ": "ping",
-                "ساعت": "time",
-                "وضعیت": "status",
-                "دستیار": "self",
-                "منشی": "monshi",
-                "متن‌منشی": "setmonshi",
-                "متن-منشی": "setmonshi",
-                "هوشمند": "smart",
-                "متن‌هوشمند": "setsmart",
-                "متنهوشمند": "setsmart",
-                "پیشوند": "prefix",
-                "مسدود": "block",
-                "رفع": "unblock",
-                "مسدودها": "blocked",
-                "ساعت‌اسم": "clockname",
-                "ساعت-اسم": "clockname",
-                "اسم": "name",
-                "بیو": "bio",
-                "سین": "seen",
-                "پاسخ": "autoreply",
-                "اکشن": "action",
-                "فیلتر": "filter",
-                "آهنگ": "audio",
-                "ویدیو": "video",
+            command = COMMAND_ALIASES.get(command, command)
+            if text_command := (text[len(prefix):].strip() if text.startswith(prefix) else text):
+                normalized_format = FORMAT_ALIASES.get(text_command)
+                if normalized_format:
+                    command_text = normalized_format
+                    command = "format_alias"
+                    argument = normalized_format
 
-            }
-            command = aliases.get(command, command)
-
-            if command == "صدور":
-                await event.reply("صدور اشتراک در نسخه مشتری غیرفعال است.")
+            if command_text == "پنل":
+                panel_text = PANEL_HOME
+                try:
+                    account_id = ACCOUNT_ID
+                    if account_id is None:
+                        me = await client.get_me()
+                        account_id = getattr(me, "id", None)
+                    panel_text += (
+                        "\n【 شناسه‌ها 】\n"
+                        f"آیدی حساب: {account_id if account_id is not None else 'دریافت نشد'}\n"
+                    )
+                except Exception:
+                    logging.exception("دریافت شناسه حساب برای پنل ناموفق بود.")
+                    panel_text += "\nآیدی حساب: دریافت نشد."
+                await event.reply(panel_text)
+                return
+            if command == "format_alias":
+                parts_fmt = argument.split()
+                modes_fmt = _active_format_modes()
+                if len(parts_fmt) == 3 and parts_fmt[1] in ("روشن", "خاموش") and parts_fmt[2] in ("bold", "mono", "quote"):
+                    selected_fmt = parts_fmt[2]
+                    if parts_fmt[1] == "روشن" and selected_fmt not in modes_fmt:
+                        modes_fmt.append(selected_fmt)
+                    elif parts_fmt[1] == "خاموش":
+                        modes_fmt = [m for m in modes_fmt if m != selected_fmt]
+                    config["format_modes"] = modes_fmt
+                    config["format_mode"] = "off" if not modes_fmt else ",".join(modes_fmt)
+                    save_config()
+                    await event.reply(f"قالب‌های فعال: {', '.join(modes_fmt) if modes_fmt else 'هیچ‌کدام'}")
                 return
 
-            elif command == "help":
-                await event.reply(HELP)
             elif command == "ping":
                 await event.reply("𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅 | فعال است ✅")
             elif command == "time":
-                now = datetime.now().astimezone()
+                now = iran_now()
                 clock = now.strftime("%H:%M").translate(
                     str.maketrans("0123456789", "𝟎𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖𝟗")
                 )
@@ -1268,58 +2245,39 @@ async def on_message(client, event):
                     f"ساعت: {clock}",
                     f"تاریخ: {now.strftime('%Y-%m-%d')}"
                 ]))
-            elif command == "self":
-                if argument.lower() in ("on", "روشن"):
-                    config["self_enabled"] = True
-                    save_config()
-                    await event.reply("دستیار روشن شد ✅")
-                elif argument.lower() in ("off", "خاموش"):
-                    config["self_enabled"] = False
-                    save_config()
-                    await event.reply("دستیار خاموش شد.")
-                else:
-                    await event.reply("استفاده: .self on یا .self off")
-            elif command == "monshi":
-                if argument.lower() in ("on", "روشن"):
-                    config["monshi_enabled"] = True
-                    save_config()
+            elif command == "حالت":
+                if argument == "آفلاین روشن":
+                    config["offline_mode"] = True
                     answered_chats.clear()
-                    await event.reply("پاسخ‌گوی خودکار روشن شد.")
-                elif argument.lower() in ("off", "خاموش"):
-                    config["monshi_enabled"] = False
                     save_config()
-                    await event.reply("پاسخ‌گوی خودکار خاموش شد.")
-                else:
-                    await event.reply("استفاده: .monshi on یا .monshi off")
-            elif command == "setmonshi":
-                if argument:
-                    config["monshi_text"] = argument
+                    await event.reply("حالت آفلاین روشن شد.")
+                elif argument == "آفلاین خاموش":
+                    config["offline_mode"] = False
                     save_config()
-                    await event.reply("متن پاسخ‌گوی خودکار ذخیره شد.")
+                    await event.reply("حالت آفلاین خاموش شد.")
                 else:
-                    await event.reply("استفاده: .setmonshi متن دلخواه")
-            elif command == "smart":
-                config["smart_monshi"] = argument.lower() in ("on", "روشن")
-                save_config()
-                await event.reply(
-                    "پاسخ‌گوی آزمایشی روشن شد."
-                    if config["smart_monshi"]
-                    else "پاسخ‌گوی آزمایشی خاموش شد."
-                )
-            elif command == "setsmart":
-                if argument:
-                    config["smart_text"] = argument
+                    await event.reply("فرمت: حالت آفلاین روشن یا حالت آفلاین خاموش")
+                return
+            elif command == "setting":
+                if not argument.startswith("متن حالت آفلاین "):
+                    await event.reply("فرمت: تنظیم متن حالت آفلاین متن دلخواه")
+                    return
+                value = argument[len("متن حالت آفلاین "):].strip()
+                if not value:
+                    await event.reply("متن حالت آفلاین خالی است.")
+                else:
+                    config["offline_text"] = value
                     save_config()
-                    await event.reply("متن پاسخ‌گوی آزمایشی ذخیره شد.")
-                else:
-                    await event.reply("استفاده: .setsmart متن دلخواه")
+                    await event.reply("متن حالت آفلاین ذخیره شد.")
+                return
             elif command == "prefix":
-                if argument and len(argument) <= 3 and not argument.isspace():
-                    config["prefix"] = argument
-                    save_config()
-                    await event.reply(f"پیشوند جدید: {argument}")
+                new_prefix = argument.strip()
+                if not new_prefix or len(new_prefix) > 3 or any(ch.isspace() for ch in new_prefix):
+                    await event.reply("پیشوند باید ۱ تا ۳ نویسه و بدون فاصله باشد؛ نمونه: .پیشوند !")
                 else:
-                    await event.reply("یک پیشوند کوتاه وارد کن.")
+                    config["prefix"] = new_prefix
+                    save_config()
+                    await event.reply(f"پیشوند جدید ذخیره شد: {new_prefix}")
             elif command == "clockname":
                 if argument.lower() in ("on", "روشن"):
                     try:
@@ -1327,45 +2285,122 @@ async def on_message(client, event):
                         if me is None:
                             await event.reply("اطلاعات حساب دریافت نشد؛ ساعت روشن نشد.")
                             return
-
                         current_first = getattr(me, "first_name", None) or ""
                         current_last = getattr(me, "last_name", None) or ""
-
-                        if not current_first:
-                            await event.reply("نام حساب خالی است؛ ساعت روشن نشد.")
-                            return
-
                         if not config.get("profile_clock_enabled", False):
-                            config["profile_clock_original_first_name"] = (
-                                remove_clock_prefix(current_first)
-                            )
-                            config["profile_clock_original_last_name"] = current_last
-                            config["profile_clock_last_written_first_name"] = ""
-
+                            config["profile_clock_original_first_name"] = current_first
+                            config["profile_clock_original_last_name"] = remove_clock_prefix(current_last)
+                            config["profile_clock_last_written_last_name"] = ""
                         config["profile_clock_enabled"] = True
+                        config["profile_clock_emoji_enabled"] = False
+                        config["profile_clock_random_emoji"] = False
                         save_config()
                         await start_profile_clock()
-                        await event.reply("ساعت پروفایل روشن شد.")
-
+                        await event.reply("ساعت اسم روشن شد؛ فونت آن هر ۵ دقیقه تغییر می‌کند و ایموجی ندارد.")
                     except Exception:
                         logging.exception("روشن‌کردن ساعت پروفایل ناموفق بود.")
                         await event.reply("روشن‌کردن ساعت ناموفق بود؛ گزارش خطا ثبت شد.")
-
                 elif argument.lower() in ("off", "خاموش"):
                     await stop_profile_clock(restore=True)
-                    await event.reply("ساعت خاموش شد؛ نام فعلی حساب حفظ شد.")
-
+                    await event.reply("ساعت اسم خاموش شد و نام اصلی بازگردانده شد.")
                 else:
                     await event.reply("استفاده: .ساعت‌اسم روشن یا .ساعت‌اسم خاموش")
             elif command == "status":
                 await event.reply(
                     "𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅\n"
-                    f"دستیار: {'روشن' if config['self_enabled'] else 'خاموش'}\n"
-                    f"پاسخ‌گو: {'روشن' if config['monshi_enabled'] else 'خاموش'}\n"
-                    f"پاسخ‌گوی آزمایشی: "
-                    f"{'روشن' if config['smart_monshi'] else 'خاموش'}\n"
+                    f"حالت آفلاین: {'روشن' if config.get('offline_mode', True) else 'خاموش'}\n"
                     f"پیشوند: {config['prefix']}"
                 )
+            elif command == "uptime":
+                elapsed = max(0, int((datetime.now(timezone.utc) - PROCESS_STARTED_AT).total_seconds()))
+                days, remainder = divmod(elapsed, 86400)
+                hours, remainder = divmod(remainder, 3600)
+                minutes, seconds = divmod(remainder, 60)
+                parts_uptime = []
+                if days:
+                    parts_uptime.append(f"{days} روز")
+                if hours or days:
+                    parts_uptime.append(f"{hours} ساعت")
+                if minutes or hours or days:
+                    parts_uptime.append(f"{minutes} دقیقه")
+                parts_uptime.append(f"{seconds} ثانیه")
+                await event.reply("⏱ مدت روشن‌بودن نکسورا سلف: " + " و ".join(parts_uptime))
+
+            elif command == "ids":
+                message_obj = getattr(event, "message", None)
+                current_message_id = getattr(event, "id", None) or getattr(message_obj, "id", None)
+                chat_id_value = getattr(event, "chat_id", None)
+                sender_id_value = getattr(event, "sender_id", None)
+                get_reply = getattr(event, "get_reply_message", None)
+                replied = await _maybe_await(get_reply()) if callable(get_reply) else None
+                lines_ids = [
+                    "🆔 شناسه‌ها",
+                    f"چت: {chat_id_value if chat_id_value is not None else 'نامشخص'}",
+                    f"فرستنده: {sender_id_value if sender_id_value is not None else 'نامشخص'}",
+                    f"پیام فعلی: {current_message_id if current_message_id is not None else 'نامشخص'}",
+                ]
+                if replied is not None:
+                    lines_ids.extend([
+                        f"پیام ریپلای‌شده: {getattr(replied, 'id', 'نامشخص')}",
+                        f"فرستنده پیام هدف: {getattr(replied, 'sender_id', 'نامشخص')}",
+                    ])
+                await event.reply("\n".join(lines_ids))
+
+            elif command == "media_info":
+                get_reply = getattr(event, "get_reply_message", None)
+                replied = await _maybe_await(get_reply()) if callable(get_reply) else None
+                if replied is None:
+                    await event.reply("برای دیدن مشخصات، روی پیام عکس/ویدیو/فایل ریپلای کن و .مدیا بزن.")
+                    return
+                media_obj = getattr(replied, "media", None)
+                document_obj = getattr(replied, "document", None) or getattr(media_obj, "document", None)
+                file_obj = getattr(replied, "file", None)
+                attrs = getattr(document_obj, "attributes", None) or []
+                size_value = getattr(document_obj, "size", None) or getattr(file_obj, "size", None)
+                mime_value = getattr(document_obj, "mime_type", None) or getattr(file_obj, "mime_type", None)
+                name_value = getattr(file_obj, "name", None)
+                duration_value = None
+                for attr in attrs:
+                    attr_name = attr.__class__.__name__.lower()
+                    if "filename" in attr_name:
+                        name_value = getattr(attr, "file_name", None) or name_value
+                    if "video" in attr_name or "audio" in attr_name:
+                        duration_value = getattr(attr, "duration", None) or duration_value
+                video_obj = getattr(replied, "video", None)
+                audio_obj = getattr(replied, "audio", None)
+                duration_value = duration_value or getattr(video_obj, "duration", None) or getattr(audio_obj, "duration", None)
+                media_type_value = getattr(replied, "media_type", None)
+                if not media_type_value:
+                    if video_obj is not None:
+                        media_type_value = "ویدیو"
+                    elif audio_obj is not None:
+                        media_type_value = "صوت"
+                    elif getattr(replied, "photo", None) is not None:
+                        media_type_value = "عکس"
+                    elif document_obj is not None:
+                        media_type_value = "فایل"
+                    else:
+                        media_type_value = "رسانه نامشخص"
+                lines_media = [
+                    "📁 مشخصات رسانه",
+                    f"نوع: {media_type_value}",
+                    f"شناسه پیام: {getattr(replied, 'id', 'نامشخص')}",
+                ]
+                if name_value:
+                    lines_media.append(f"نام فایل: {name_value}")
+                if mime_value:
+                    lines_media.append(f"MIME: {mime_value}")
+                if isinstance(size_value, (int, float)) and size_value >= 0:
+                    size_mb = size_value / (1024 * 1024)
+                    lines_media.append(f"حجم: {size_value:,} بایت ({size_mb:.2f} مگابایت)")
+                else:
+                    lines_media.append("حجم: در اطلاعات پیام موجود نیست")
+                if isinstance(duration_value, (int, float)) and duration_value >= 0:
+                    lines_media.append(f"مدت: {int(duration_value)} ثانیه")
+                date_value = getattr(replied, "date", None)
+                if date_value is not None:
+                    lines_media.append(f"تاریخ پیام: {date_value}")
+                await event.reply("\n".join(lines_media))
             elif command == "blocked":
                 users = config.get("blocked_users", [])
                 if users:
@@ -1419,13 +2454,18 @@ async def on_message(client, event):
                 return
 
             elif command == "bio":
-                if not argument:
+                bio_arg = argument.strip()
+                if not bio_arg:
                     await event.reply("استفاده: .بیو متن جدید")
                     return
-                await client.update_profile(about=argument[:250])
-                await event.reply("بیو به‌روزرسانی شد.")
-                return
 
+                try:
+                    await client.update_profile(about=bio_arg[:250])
+                    await event.reply("بیو به‌روزرسانی شد.")
+                except Exception:
+                    logging.exception("تغییر بیو ناموفق بود.")
+                    await event.reply("تغییر بیو ناموفق بود.")
+                return
             elif command == "seen":
                 if argument.strip() in ("خودکار روشن", "روشن"):
                     config["auto_seen_enabled"] = True
@@ -1443,129 +2483,537 @@ async def on_message(client, event):
                         await event.reply(f"سین انجام نشد: {exc}")
                 return
 
-            elif command == "autoreply":
-                mode = argument.replace("خودکار", "").strip()
-                if mode in ("روشن", "on"):
-                    config["monshi_enabled"] = True
+            elif command == "حالت":
+                if argument == "آفلاین روشن":
+                    config["offline_mode"] = True
+                    save_config()
                     answered_chats.clear()
+                    await event.reply("حالت آفلاین روشن شد.")
+                elif argument == "آفلاین خاموش":
+                    config["offline_mode"] = False
                     save_config()
-                    await event.reply("پاسخ خودکار روشن شد.")
-                elif mode in ("خاموش", "off"):
-                    config["monshi_enabled"] = False
-                    save_config()
-                    await event.reply("پاسخ خودکار خاموش شد.")
+                    await event.reply("حالت آفلاین خاموش شد.")
                 else:
-                    await event.reply("استفاده: .پاسخ خودکار روشن یا .پاسخ خودکار خاموش")
+                    await event.reply("فرمت: حالت آفلاین روشن یا حالت آفلاین خاموش")
                 return
 
-            elif command == "filter":
-                words = config.setdefault("blocked_words", [])
-                parts_filter = argument.split(maxsplit=1)
-                if len(parts_filter) == 2 and parts_filter[0] in ("افزودن", "حذف"):
-                    word = parts_filter[1].strip()
-                    if not word:
-                        await event.reply("کلمه را وارد کن.")
-                    elif parts_filter[0] == "افزودن":
-                        if word not in words:
-                            words.append(word)
-                            save_config()
-                        await event.reply(f"کلمه «{word}» به فیلتر اضافه شد.")
-                    else:
-                        config["blocked_words"] = [w for w in words if w != word]
-                        save_config()
-                        await event.reply(f"کلمه «{word}» از فیلتر حذف شد.")
+            elif command == "متن" and argument.startswith("حالت آفلاین "):
+                value = argument[len("حالت آفلاین "):].strip()
+                if not value:
+                    await event.reply("متن حالت آفلاین را وارد کن.")
                 else:
-                    await event.reply(
-                        "استفاده:\n.فیلتر افزودن کلمه\n.فیلتر حذف کلمه"
+                    config["offline_text"] = value
+                    save_config()
+                    await event.reply("متن حالت آفلاین ذخیره شد.")
+                return
+
+            elif command == "convert":
+                normalized_argument = " ".join(
+                    argument.replace("\\u200c", " ").replace("ي", "ی").replace("ك", "ک").split()
+                )
+                if normalized_argument not in ("ویدیو به ویدیو مسیج", "ویدیو مسیج"):
+                    await event.reply("روی یک ویدیو ریپلای کن و بنویس: .تبدیل ویدیو به ویدیو مسیج")
+                    return
+
+                temp_dir = None
+                try:
+                    # Acknowledge immediately so download/FFmpeg delays never look like a dead command.
+                    await event.reply("⏳ ویدیو دریافت شد؛ در حال آماده‌سازی و تبدیل به ویدیو مسیج...")
+                    get_reply = getattr(event, "get_reply_message", None)
+                    reply_msg = await _maybe_await(get_reply()) if callable(get_reply) else None
+                    if reply_msg is None:
+                        raise RuntimeError("پیام ریپلای‌شده پیدا نشد؛ دستور را مستقیماً روی پیام ویدیو ریپلای کن.")
+
+                    media = getattr(reply_msg, "media", None)
+                    video_attr = getattr(reply_msg, "video", None)
+                    document_attr = getattr(reply_msg, "document", None)
+                    if media is None and video_attr is None and document_attr is None:
+                        raise RuntimeError("پیام انتخاب‌شده فایل ویدیویی ندارد.")
+
+                    ffmpeg_path = shutil.which("ffmpeg")
+                    if not ffmpeg_path:
+                        raise RuntimeError("ffmpeg روی سرور نصب نیست.")
+
+                    me = await _maybe_await(client.get_me())
+                    saved_messages_id = getattr(me, "id", None)
+                    if saved_messages_id is None:
+                        raise RuntimeError("شناسه پیام‌های ذخیره‌شده دریافت نشد.")
+
+                    temp_dir = Path(tempfile.mkdtemp(prefix="nexora_round_", dir=str(BASE)))
+                    requested_path = temp_dir / "source_video"
+                    downloaded = None
+
+                    # Pass the original Document object to iter_download.
+                    # SPlusPy extracts Document.dc_id before converting it to
+                    # InputDocumentFileLocation; passing that location directly
+                    # would lose the media DC and trigger the incorrect DC-5 fallback.
+                    document_obj = document_attr or getattr(media, "document", None) or video_attr
+                    if document_obj is None or not hasattr(document_obj, "dc_id"):
+                        raise RuntimeError("اطلاعات سند ویدیویی یا شناسه مرکز دانلود (dc_id) پیدا نشد.")
+
+                    iter_download = getattr(client, "iter_download", None)
+                    if not callable(iter_download):
+                        raise RuntimeError("نسخه فعلی SPlusPy متد iter_download را ارائه نمی‌کند.")
+
+                    # SPlusPy's built-in _get_dc() hardcodes im-server.splus.ir
+                    # for DCs 1/2/4/5/6/8 and therefore ignores the server's
+                    # media_only=True endpoints. Resolve the real media endpoint
+                    # from GetConfigRequest for this download only.
+                    original_get_dc = client._get_dc
+                    original_borrow_exported_sender = client._borrow_exported_sender
+                    preferred_file_dc = int(getattr(document_obj, "dc_id", 0) or 0)
+
+                    async def _nexora_media_get_dc(dc_id, cdn=False):
+                        if cdn:
+                            return await original_get_dc(dc_id, cdn)
+                        client_class = type(client)
+                        server_config = getattr(client_class, "_config", None)
+                        if server_config is None or not getattr(server_config, "dc_options", None):
+                            server_config = await client(splus_functions.help.GetConfigRequest())
+                            client_class._config = server_config
+                        options = [
+                            option for option in server_config.dc_options
+                            if int(getattr(option, "id", -1)) == int(dc_id)
+                            and not bool(getattr(option, "cdn", False))
+                        ]
+                        media_options = [
+                            option for option in options
+                            if bool(getattr(option, "media_only", False))
+                        ]
+                        media_options.sort(
+                            key=lambda option: not bool(getattr(option, "tcpo_only", False))
+                        )
+                        if media_options:
+                            selected = media_options[0]
+                            logging.info(
+                                "NEXORA media download: selected media-only DC %s at %s:%s (tcpo_only=%s)",
+                                selected.id, selected.ip_address, selected.port,
+                                bool(getattr(selected, "tcpo_only", False)),
+                            )
+                            return selected
+                        if options:
+                            # Keep a real server-provided option rather than
+                            # inventing a DC endpoint when this DC has no media twin.
+                            selected = options[0]
+                            logging.warning(
+                                "NEXORA media download: DC %s has no media_only option; using server option %s:%s",
+                                dc_id, selected.ip_address, selected.port,
+                            )
+                            return selected
+                        raise RuntimeError(
+                            f"سرور سروش برای DC {dc_id} هیچ گزینه واقعی در تنظیمات ارائه نکرده است."
+                        )
+
+                    async def _nexora_borrow_media_sender(dc_id):
+                        """Import authorization on a normal DC, then move that sender to media DC."""
+                        target_dc = preferred_file_dc if int(dc_id) == 5 else int(dc_id)
+                        if int(dc_id) == 5:
+                            logging.warning(
+                                "NEXORA: replacing SPlusPy DC-5 retry with document DC %s",
+                                target_dc,
+                            )
+
+                        tcp_connection_class = None
+                        import_errors = []
+                        for module_name in (
+                            "spluspy.network.connection.tcpobfuscated",
+                            "spluspy.network.connection.tcp_obfuscated",
+                        ):
+                            try:
+                                module = importlib.import_module(module_name)
+                                tcp_connection_class = getattr(module, "ConnectionTcpObfuscated", None)
+                                if tcp_connection_class is not None:
+                                    break
+                            except Exception as import_exc:
+                                import_errors.append(f"{module_name}: {import_exc}")
+                        if tcp_connection_class is None:
+                            raise RuntimeError(
+                                "کلاس اتصال TCP-Obfuscated در نصب فعلی SPlusPy پیدا نشد؛ "
+                                + " | ".join(import_errors[-2:])
+                            )
+
+                        base_module = importlib.import_module("spluspy.client.telegrambaseclient")
+                        sender_class = importlib.import_module("spluspy.network.mtprotosender").MTProtoSender
+                        export_state_class = getattr(base_module, "_ExportState", None)
+                        layer = getattr(base_module, "LAYER", None)
+                        request_functions = getattr(base_module, "functions", None)
+                        if export_state_class is None or layer is None or request_functions is None:
+                            raise RuntimeError("اجزای لازم برای ساخت اتصال امن رسانه از SPlusPy قابل دریافت نیست.")
+
+                        borrow_lock = getattr(client, "_borrow_sender_lock", None)
+                        borrowed_cache = getattr(client, "_borrowed_senders", None)
+                        if borrow_lock is None or borrowed_cache is None:
+                            raise RuntimeError("مدیریت اتصال‌های کمکی SPlusPy در این نسخه قابل دسترسی نیست.")
+
+                        async with borrow_lock:
+                            state, sender = borrowed_cache.get(target_dc, (None, None))
+                            if state is None:
+                                client_class = type(client)
+                                server_config = getattr(client_class, "_config", None)
+                                if server_config is None or not getattr(server_config, "dc_options", None):
+                                    server_config = await client(splus_functions.help.GetConfigRequest())
+                                    client_class._config = server_config
+
+                                dc_options = [
+                                    option for option in server_config.dc_options
+                                    if int(getattr(option, "id", -1)) == target_dc
+                                    and not bool(getattr(option, "cdn", False))
+                                ]
+                                normal_options = [o for o in dc_options if not bool(getattr(o, "media_only", False))]
+                                media_options = [o for o in dc_options if bool(getattr(o, "media_only", False))]
+                                normal_options.sort(key=lambda o: not bool(getattr(o, "tcpo_only", False)))
+                                media_options.sort(key=lambda o: not bool(getattr(o, "tcpo_only", False)))
+                                if not normal_options:
+                                    raise RuntimeError(f"سرور برای DC {target_dc} نشانی عادی جهت ورود مجوز ارائه نکرده است.")
+                                if not media_options:
+                                    raise RuntimeError(f"سرور برای DC {target_dc} نشانی مخصوص رسانه ارائه نکرده است.")
+
+                                normal_option = normal_options[0]
+                                media_option = media_options[0]
+                                original_connection_class = getattr(client, "_connection", None)
+                                if original_connection_class is None:
+                                    raise RuntimeError("نوع اتصال اصلی SPlusPy قابل تشخیص نیست.")
+
+                                sender = sender_class(None, loggers=client._log)
+                                try:
+                                    # Step 1: connect to the normal endpoint and import authorization there.
+                                    normal_connection = tcp_connection_class(
+                                        normal_option.ip_address, normal_option.port, normal_option.id,
+                                        loggers=client._log,
+                                        proxy=getattr(client, "_proxy", None),
+                                        local_addr=getattr(client, "_local_addr", None),
+                                    )
+                                    await sender.connect(normal_connection)
+                                    auth = await client(splus_functions.auth.ExportAuthorizationRequest(target_dc))
+                                    client._init_request.query = request_functions.auth.ImportAuthorizationRequest(
+                                        id=auth.id, bytes=auth.bytes
+                                    )
+                                    layer_request = request_functions.InvokeWithLayerRequest(layer, client._init_request)
+                                    await sender.send(layer_request)
+
+                                    # Step 2: disconnect only the borrowed sender. MTProtoSender
+                                    # preserves auth_key across disconnect/reconnect.
+                                    await sender.disconnect()
+                                    media_connection = tcp_connection_class(
+                                        media_option.ip_address, media_option.port, media_option.id,
+                                        loggers=client._log,
+                                        proxy=getattr(client, "_proxy", None),
+                                        local_addr=getattr(client, "_local_addr", None),
+                                    )
+                                    await sender.connect(media_connection)
+                                except Exception:
+                                    try:
+                                        await sender.disconnect()
+                                    except Exception:
+                                        pass
+                                    raise
+
+                                sender.dc_id = target_dc
+                                state = export_state_class()
+                                borrowed_cache[target_dc] = (state, sender)
+                                logging.info(
+                                    "NEXORA media sender authorized on normal DC %s then connected to media endpoint %s:%s",
+                                    target_dc, media_option.ip_address, media_option.port,
+                                )
+                            elif state.need_connect():
+                                # A cached sender retains its auth key after cleanup.
+                                client_class = type(client)
+                                server_config = getattr(client_class, "_config", None)
+                                options = [
+                                    o for o in getattr(server_config, "dc_options", [])
+                                    if int(getattr(o, "id", -1)) == target_dc
+                                    and bool(getattr(o, "media_only", False))
+                                    and not bool(getattr(o, "cdn", False))
+                                ]
+                                options.sort(key=lambda o: not bool(getattr(o, "tcpo_only", False)))
+                                if not options:
+                                    raise RuntimeError(f"نشانی رسانه‌ای DC {target_dc} در تنظیمات سرور موجود نیست.")
+                                option = options[0]
+                                connection = tcp_connection_class(
+                                    option.ip_address, option.port, option.id,
+                                    loggers=client._log,
+                                    proxy=getattr(client, "_proxy", None),
+                                    local_addr=getattr(client, "_local_addr", None),
+                                )
+                                await sender.connect(connection)
+                                logging.info("NEXORA media sender reconnected with its retained authorization: DC=%s", target_dc)
+
+                            state.add_borrow()
+                            return sender
+
+                    # The client methods below are instance-level overrides.
+                    # Serialize conversions so concurrent requests cannot see
+                    # another conversion's temporary routing state.
+                    downloaded_bytes = 0
+                    request_chunk_size = 512 * 1024
+                    max_download_attempts = 4
+                    async with MEDIA_DOWNLOAD_LOCK:
+                        downloads_module = None
+                        direct_iter_class = None
+                        original_direct_iter_init = None
+                        # iter_download normally uses the primary WebSocket sender
+                        # when the media DC equals the account session DC. Force
+                        # an exported media sender in that edge case too, without
+                        # changing the session's DC id or the primary sender.
+                        if int(getattr(client.session, "dc_id", 0) or 0) == preferred_file_dc:
+                            # Current SPlusPy releases define this iterator under
+                            # spluspy.methods.downloads, not spluspy.client.downloads.
+                            direct_iter_class = None
+                            direct_iter_import_errors = []
+                            for module_name in (
+                                "spluspy.methods.downloads._direct_download_iter",
+                                "spluspy.methods.downloads",
+                                "spluspy.client.downloads",
+                            ):
+                                try:
+                                    downloads_module = importlib.import_module(module_name)
+                                    direct_iter_class = getattr(downloads_module, "_DirectDownloadIter", None)
+                                    if direct_iter_class is not None:
+                                        break
+                                except Exception as import_exc:
+                                    direct_iter_import_errors.append(f"{module_name}: {import_exc}")
+                            if direct_iter_class is None:
+                                raise RuntimeError(
+                                    "کلاس دانلود مستقیم SPlusPy پیدا نشد؛ "
+                                    + " | ".join(direct_iter_import_errors[-3:])
+                                )
+                            original_direct_iter_init = direct_iter_class._init
+
+                            async def _nexora_force_media_sender_init(
+                                iterator, file, dc_id, offset, stride, chunk_size,
+                                request_size, file_size, msg_data, cdn_redirect=None,
+                            ):
+                                await original_direct_iter_init(
+                                    iterator, file, dc_id, offset, stride, chunk_size,
+                                    request_size, file_size, msg_data, cdn_redirect,
+                                )
+                                same_document = (
+                                    getattr(file, "id", None) == getattr(document_obj, "id", None)
+                                    and getattr(file, "access_hash", None) == getattr(document_obj, "access_hash", None)
+                                )
+                                if (
+                                    iterator.client is client
+                                    and same_document
+                                    and int(dc_id or 0) == preferred_file_dc
+                                    and not iterator._exported
+                                ):
+                                    iterator._sender = await client._borrow_exported_sender(preferred_file_dc)
+                                    iterator._exported = True
+                                    logging.info(
+                                        "NEXORA: forced exported TCP media sender because file DC matches session DC %s",
+                                        preferred_file_dc,
+                                    )
+
+                            direct_iter_class._init = _nexora_force_media_sender_init
+                        client._get_dc = _nexora_media_get_dc
+                        client._borrow_exported_sender = _nexora_borrow_media_sender
+                        try:
+                            for download_attempt in range(1, max_download_attempts + 1):
+                                stream = None
+                                try:
+                                    file_mode = "wb" if downloaded_bytes == 0 else "ab"
+                                    stream = iter_download(
+                                        document_obj,
+                                        offset=downloaded_bytes,
+                                        request_size=request_chunk_size,
+                                        file_size=getattr(document_obj, "size", None),
+                                        dc_id=preferred_file_dc or None,
+                                    )
+                                    with requested_path.open(file_mode) as source_file:
+                                        async for chunk in stream:
+                                            if chunk:
+                                                source_file.write(chunk)
+                                                downloaded_bytes += len(chunk)
+                                    logging.info(
+                                        "NEXORA media download completed: %s bytes in %s attempt(s)",
+                                        downloaded_bytes, download_attempt,
+                                    )
+                                    break
+                                except asyncio.CancelledError:
+                                    raise
+                                except Exception as download_exc:
+                                    logging.exception(
+                                        "NEXORA media download interrupted at byte %s (attempt %s/%s)",
+                                        downloaded_bytes, download_attempt, max_download_attempts,
+                                    )
+                                    if download_attempt >= max_download_attempts:
+                                        raise RuntimeError(
+                                            f"دانلود رسانه پس از {max_download_attempts} تلاش ناموفق ماند؛ "
+                                            f"آخرین خطا: {download_exc}"
+                                        ) from download_exc
+                                    await asyncio.sleep(min(2 ** download_attempt, 8))
+                                finally:
+                                    if stream is not None:
+                                        close_stream = getattr(stream, "close", None)
+                                        if callable(close_stream):
+                                            try:
+                                                await _maybe_await(close_stream())
+                                            except Exception:
+                                                logging.exception("NEXORA: stream cleanup failed after download attempt")
+                        finally:
+                            client._get_dc = original_get_dc
+                            client._borrow_exported_sender = original_borrow_exported_sender
+                            if direct_iter_class is not None and original_direct_iter_init is not None:
+                                direct_iter_class._init = original_direct_iter_init
+
+                    if downloaded_bytes <= 0 or not requested_path.is_file() or requested_path.stat().st_size == 0:
+                        raise RuntimeError("دانلود ویدیو از مرکز رسانه سروش ناموفق بود؛ جزئیات در bot.log ثبت شد.")
+
+                    source_path = requested_path
+
+                    output_path = temp_dir / "round_video_note.mp4"
+                    common_args = [
+                        ffmpeg_path, "-hide_banner", "-loglevel", "error", "-y",
+                        "-i", str(source_path),
+                        "-map", "0:v:0", "-map", "0:a?",
+                        "-t", "60",
+                        "-vf", "scale=480:480:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=480:480,setsar=1,fps=25,format=yuv420p",
+                        "-threads", "1", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-b:a", "64k", "-ac", "1", "-ar", "44100",
+                        "-movflags", "+faststart", "-f", "mp4",
+                    ]
+                    encoder_attempts = (
+                        ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "30"],
+                        ["-c:v", "mpeg4", "-q:v", "7"],
                     )
-                return
+                    last_stderr = b""
+                    converted = False
+                    for encoder_args in encoder_attempts:
+                        output_path.unlink(missing_ok=True)
+                        proc = await asyncio.create_subprocess_exec(
+                            *(common_args + encoder_args + [str(output_path)]),
+                            stdout=asyncio.subprocess.DEVNULL,
+                            stderr=asyncio.subprocess.PIPE,
+                        )
+                        _, last_stderr = await proc.communicate()
+                        if proc.returncode == 0 and output_path.is_file() and output_path.stat().st_size > 0:
+                            converted = True
+                            break
 
-            elif command == "audio":
-                if not argument:
-                    await event.reply("استفاده: .آهنگ مسیر_فایل")
-                    return
-                media_path = Path(argument).expanduser()
-                if not media_path.is_file():
-                    await event.reply("فایل پیدا نشد؛ مسیر فایل را بررسی کن.")
-                    return
-                await client.send_audio(chat_id, str(media_path))
-                await event.reply("درخواست ارسال آهنگ انجام شد.")
-                return
+                    if not converted:
+                        detail = (last_stderr or b"").decode("utf-8", "replace")[-1200:]
+                        logging.error("Video-note FFmpeg conversion failed: %s", detail)
+                        raise RuntimeError("تبدیل با FFmpeg ناموفق شد؛ جزئیات خطا در bot.log ثبت شد.")
 
-            elif command == "video":
-                video_args = argument.split(maxsplit=1)
-                if len(video_args) != 2 or video_args[0] != "گرد":
-                    await event.reply("استفاده: .ویدیو گرد مسیر_فایل")
-                    return
-                media_path = Path(video_args[1]).expanduser()
-                if not media_path.is_file():
-                    await event.reply("فایل پیدا نشد؛ مسیر فایل را بررسی کن.")
-                    return
-                await client.send_file(chat_id, str(media_path), video_note=True)
-                await event.reply("درخواست ارسال ویدیوی گرد انجام شد.")
+                    # Uploads use SPlusPy's own media-DC fallback inside upload_file.py.
+                    # Keep the verified normal-auth -> media-only sender override active
+                    # during that fallback too; V16 restored it after download, which
+                    # made SaveFilePartRequest fall back to the connection server again.
+                    async with MEDIA_DOWNLOAD_LOCK:
+                        client._get_dc = _nexora_media_get_dc
+                        client._borrow_exported_sender = _nexora_borrow_media_sender
+                        try:
+                            await _maybe_await(
+                                client.send_file(int(saved_messages_id), str(output_path), video_note=True)
+                            )
+                        finally:
+                            client._get_dc = original_get_dc
+                            client._borrow_exported_sender = original_borrow_exported_sender
+                    await event.reply("✅ ویدیو مسیج با موفقیت در پیام‌های ذخیره‌شده ارسال شد.")
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logging.exception("Video note conversion/send failed")
+                    try:
+                        await event.reply(f"❌ تبدیل ویدیو مسیج انجام نشد: {exc}")
+                    except Exception:
+                        logging.exception("Could not send video-note failure reply")
+                finally:
+                    if temp_dir is not None:
+                        shutil.rmtree(temp_dir, ignore_errors=True)
                 return
 
             elif command == "action":
-                await event.reply(
-                    "برای اکشن باید نوع فعالیت و پشتیبانی حساب بررسی شود؛ "
-                    "این دستور فعلاً تغییری در حساب ایجاد نمی‌کند."
-                )
+                action_parts = argument.split()
+                if len(action_parts) < 2 or action_parts[-1] not in ("روشن", "خاموش"):
+                    await event.reply("فرمت: اکشن تایپ روشن/خاموش، اکشن ضبط صدا روشن/خاموش، اکشن ضبط ویدیو روشن/خاموش")
+                    return
+                mode = action_parts[-1]
+                label = " ".join(action_parts[:-1])
+                action_names = {"تایپ": "typing", "ضبط صدا": "record-audio", "ضبط ویدیو": "record-video"}
+                action_name = action_names.get(label)
+                if not action_name:
+                    await event.reply("نوع اکشن شناخته نشد.")
+                    return
+                key = (str(chat_id), action_name)
+                old_task = action_tasks.get(key)
+                if mode == "خاموش":
+                    if old_task and not old_task.done():
+                        old_task.cancel()
+                        await asyncio.gather(old_task, return_exceptions=True)
+                    action_tasks.pop(key, None)
+                    await event.reply(f"اکشن {label} خاموش شد.")
+                    return
+                if old_task and not old_task.done():
+                    await event.reply(f"اکشن {label} از قبل روشن است.")
+                    return
+                action_factory = getattr(client, "action", None)
+                if not callable(action_factory):
+                    await event.reply("این نوع اکشن در نسخه فعلی کتابخانه پشتیبانی نمی‌شود.")
+                    return
+                async def keep_action():
+                    try:
+                        while True:
+                            async with action_factory(chat_id, action_name):
+                                await asyncio.sleep(4)
+                    except asyncio.CancelledError:
+                        raise
+                    finally:
+                        action_tasks.pop(key, None)
+                action_tasks[key] = _spawn_task(keep_action())
+                await event.reply(f"اکشن {label} روشن شد.")
                 return
 
             return
+
+        # Apply clock and formatting in one edit to avoid serial API calls and rate limits.
+        if is_outgoing and text and not text.startswith(prefix):
+            display_text = text
+            if config.get("message_clock_enabled", False):
+                clock_pattern = r"^(?:[^\n]{1,12}\s+)?\d{2}:\d{2}:\d{2}\n"
+                if not re.match(clock_pattern, display_text):
+                    stamp = iran_now().strftime("%H:%M:%S")
+                    display_text = f"{stamp}\n{display_text}"
+            modes = _active_format_modes()
+            if modes:
+                await _edit_with_format(event, display_text, modes)
+            elif display_text != text:
+                try:
+                    await event.edit(display_text)
+                except Exception:
+                    logging.debug("افزودن ساعت به پیام خروجی ناموفق بود.", exc_info=True)
+            text = display_text
+
+        # Typewriter is deliberately opt-in; never slow normal message delivery.
+        if is_outgoing and text and not text.startswith(prefix) and config.get("typewriter_enabled", False) and len(text) <= 1800:
+            _spawn_task(_typewriter_edit(event, text))
 
         # پردازش پیام‌های ورودی
         if is_outgoing:
             return
 
-        if config.get("auto_seen_enabled") and chat_id is not None:
-            try:
-                await client.read_chat_history(chat_id)
-            except Exception:
-                logging.debug("سین خودکار این چت ناموفق بود.", exc_info=True)
-
-        # عضویت و لغو عضویت بنر پیوی؛ فقط در چت خصوصی
-        incoming_private = getattr(event, "is_private", False)
-        if callable(incoming_private):
-            try:
-                incoming_private = incoming_private()
-            except Exception:
-                incoming_private = False
-
-        if incoming_private and chat_id is not None:
-            normalized_text = text.strip()
-            sender_id = getattr(event, "sender_id", None)
-
-            if sender_id is None:
-                sender = getattr(event, "sender", None)
-                sender_id = getattr(sender, "id", None) if sender else None
-
-            if sender_id is not None and normalized_text in (
-                f"{prefix}پیوی عضویت",
-                f"{prefix}پیوی لغو",
-            ):
-                users = config.setdefault("private_banner_users", [])
-                sender_id = str(sender_id)
-
-                if normalized_text == f"{prefix}پیوی عضویت":
-                    if sender_id in [str(uid) for uid in users]:
-                        await event.reply("عضویت بنر پیوی از قبل فعال است.")
-                    else:
-                        users.append(sender_id)
-                        save_config()
-                        await event.reply(
-                            "عضویت بنر پیوی فعال شد. هر زمان بخواهی با "
-                            ".پیوی لغو می‌توانی دریافت پیام را متوقف کنی."
-                        )
-                else:
-                    updated = [uid for uid in users if str(uid) != sender_id]
-                    if len(updated) == len(users):
-                        await event.reply("عضویت فعالی برای لغو وجود ندارد.")
-                    else:
-                        config["private_banner_users"] = updated
-                        save_config()
-                        await event.reply("عضویت بنر پیوی لغو شد.")
+        # Enemy replies run before optional features to minimize response latency.
+        # No delay is added; the gradual-typing implementation remains untouched.
+        if (
+            incoming_private
+            and text
+            and enemy_feature.data.get("enabled", False)
+        ):
+            enemy_sender_id = getattr(event, "sender_id", None)
+            if enemy_sender_id is None:
+                enemy_sender = getattr(event, "sender", None)
+                enemy_sender_id = getattr(enemy_sender, "id", None) if enemy_sender else None
+            if enemy_sender_id is not None and str(enemy_sender_id) in ENEMY_IDS:
+                enemy_phrase = enemy_feature.random_phrase()
+                if enemy_phrase:
+                    try:
+                        await event.reply(enemy_phrase)
+                    except Exception:
+                        logging.exception("پاسخ فوری دشمن ارسال نشد.")
                 return
+
+        if config.get("auto_seen_enabled") and chat_id is not None:
+            _schedule_read_history(chat_id)
 
         # LOVE_FEATURE_V1: پاسخ به تمام افراد انتخاب‌شده
         if config.get("love_enabled") and chat_id is not None:
@@ -1600,39 +3048,15 @@ async def on_message(client, event):
         if not text:
             return
 
-        # پاسخ خودکار دشمن در پیوی و گروه، فقط به پیام دریافتی
-        is_enemy_outgoing = bool(getattr(event, "out", False))
-
-        if (
-            enemy_feature.data.get("enabled", False)
-            and not is_enemy_outgoing
-        ):
-            sender_id = getattr(event, "sender_id", None)
-            if sender_id is None:
-                sender = getattr(event, "sender", None)
-                sender_id = getattr(sender, "id", None) if sender is not None else None
-
-            enemies = enemy_feature.data.get("enemies", [])
-            if (
-                sender_id is not None
-                and str(sender_id) in {str(x) for x in enemies}
-            ):
-                phrase = enemy_feature.random_phrase()
-                if phrase:
-                    await event.reply(phrase)
-                return
-
-        # تنظیمات منشی فقط روی پاسخ‌گویی عادی اثر می‌گذارند
-        if not config["monshi_enabled"] or not chat_id:
+        # متن‌های فحش فقط با فرمان صریح و ریپلای ارسال می‌شوند؛ پاسخ خودکار به افراد حذف شده است.
+        # پاسخ آفلاین فقط در صورت فعال بودن حالت آفلاین اجرا می‌شود.
+        if not config.get("offline_mode", True) or not chat_id:
             return
 
         if str(chat_id) in config.get("blocked_users", []):
             return
 
-        is_private = getattr(event, "is_private", False)
-        if callable(is_private):
-            is_private = is_private()
-
+        is_private = _event_is_private(event)
         if not is_private:
             return
 
@@ -1640,7 +3064,7 @@ async def on_message(client, event):
             return
 
         try:
-            await event.reply(config["monshi_text"])
+            await event.reply(config.get("offline_text", "الان در دسترس نیستم؛ بعداً جواب می‌دم."))
             answered_chats.add(chat_id)
         except Exception as e:
             logging.warning(
@@ -1651,84 +3075,57 @@ async def on_message(client, event):
     except Exception:
         logging.exception("خطا هنگام پردازش پیام")
 
-def ensure_license():
-    result = lm.status()
-
-    if result.get("active"):
-        print("اشتراک معتبر است.")
-        print("تاریخ انقضا:", result.get("expires_at", "نامشخص"))
-        return True
-
-    data = lm.load_license()
-    if not data:
-        print("خطا:", result.get("message", "فایل لایسنس معتبر نیست."))
-        return False
-
-    if data.get("activated_at"):
-        print("اجازه اجرا داده نشد:", result.get("message", "اشتراک معتبر نیست."))
-        return False
-
-    try:
-        code = input("کد فعال‌سازی را وارد کن: ").strip()
-    except (EOFError, KeyboardInterrupt):
-        print("\nفعال‌سازی لغو شد.")
-        return False
-
-    if not code:
-        print("کد فعال‌سازی وارد نشده است.")
-        return False
-
-    ok, message = lm.activate(code)
-    print(message)
-    if not ok:
-        return False
-
-    result = lm.status()
-    if not result.get("active"):
-        print("اشتراک فعال نیست:", result.get("message", ""))
-        return False
-
-    print("اشتراک معتبر است.")
-    print("تاریخ انقضا:", result.get("expires_at", "نامشخص"))
-    return True
-
-
-async def license_monitor():
-    while True:
-        await asyncio.sleep(60)
-        if not lm.is_active():
-            print("اشتراک منقضی یا نامعتبر شده است؛ ربات متوقف می‌شود.")
-            try:
-                client.disconnect()
-            except Exception:
-                logging.exception("قطع اتصال پس از انقضا ناموفق بود.")
-            return
-
-
-def main():
-    if not ensure_license():
-        print("برنامه اجرا نشد؛ وضعیت اشتراک را بررسی کن.")
-        return
+async def main():
     print("𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅")
+    if not lm.ensure_license():
+        print("اشتراک فعال نیست؛ برنامه اجرا نشد.")
+        return
     print("در حال اتصال به سروش‌پلاس...")
-    print("اطلاعات ورود را فقط در همین ترموکس وارد کن.")
+    print("اطلاعات ورود را فقط در همین ترمینال امن سرور وارد کن؛ آن‌ها را برای کسی ارسال نکن.")
     try:
-        client.start()
-        print("ورود انجام شد؛ منتظر پیام‌ها هستیم.")
-        asyncio.get_event_loop().create_task(license_monitor())
+        await client.start()
+        global ACCOUNT_ID
+        try:
+            me = await client.get_me()
+            ACCOUNT_ID = getattr(me, "id", None)
+        except Exception:
+            logging.debug("شناسه حساب در شروع دریافت نشد؛ پنل در صورت نیاز دوباره تلاش می‌کند.", exc_info=True)
+        # A customer worker must never become ready unless its saved session is authorized.
+        authorized = await client.is_user_authorized()
+        if not authorized:
+            raise RuntimeError("SESSION_NOT_AUTHORIZED")
+        ready_file = BASE / "worker_ready.json"
+        ready_tmp = BASE / "worker_ready.json.tmp"
+        ready_payload = {
+            "pid": os.getpid(),
+            "ready_at": datetime.now(timezone.utc).isoformat(),
+        }
+        ready_tmp.write_text(json.dumps(ready_payload, ensure_ascii=False), encoding="utf-8")
+        os.chmod(ready_tmp, 0o600)
+        os.replace(ready_tmp, ready_file)
+        os.chmod(ready_file, 0o600)
+        print("ورود انجام شد؛ Worker مجاز و آماده است.")
+        if config.get("scheduled_messages"):
+            start_scheduler()
+
+        # Group title clock is permanently disabled in this build.
+        # If an older build left it enabled, safely restore the original title once.
+        if config.get("group_clock_enabled", False):
+            logging.warning("ساعت گروه در این نسخه پشتیبانی نمی‌شود؛ تلاش برای بازیابی عنوان قبلی.")
+            await stop_group_clock(restore=True)
+        else:
+            for old_key in ("group_clock_enabled", "group_clock_chat_id", "group_clock_original_title", "group_clock_last_written_title", "blocked_words", "private_silence_enabled"):
+                config.pop(old_key, None)
+            save_config()
         if config.get("profile_clock_enabled", False):
-            if config.get("profile_clock_original_first_name"):
-                asyncio.get_event_loop().create_task(start_profile_clock())
-            else:
-                logging.warning("ساعت روشن ذخیره شده اما نام اصلی تنظیم نشده؛ اجرا نشد.")
+            _spawn_task(start_profile_clock())
         if (
             config.get("banner_enabled", False)
             and config.get("banner_text")
-            and config.get("banner_groups")
         ):
-            asyncio.get_event_loop().create_task(start_banner_loop())
+            _spawn_task(start_banner_loop())
 
-        client.run_until_disconnected()
+        await client.run_until_disconnected()
     except KeyboardInterrupt:
         print("\nبرنامه متوقف شد.")
     except Exception:
@@ -1741,4 +3138,4 @@ def main():
             pass
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

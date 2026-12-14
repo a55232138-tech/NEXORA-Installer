@@ -1,191 +1,72 @@
-import json
-import base64
-import uuid
+import hashlib, json, os, secrets, urllib.error, urllib.request, uuid
+from datetime import datetime, timezone
 from pathlib import Path
-from datetime import datetime, timedelta, timezone
+BASE=Path(__file__).resolve().parent
+LICENSE_FILE=BASE/'license.json'; DEVICE_FILE=BASE/'device_id.json'
+SUPABASE_URL='https://iqiindejenmaiofadxtz.supabase.co'
+SUPABASE_PUBLISHABLE_KEY='sb_publishable_3Uw0rjL_zw6DDyEPD512Ww_FkVBhkMn'
+TIMEOUT_SECONDS=18
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+def _atomic_json(path,data):
+    tmp=path.with_suffix(path.suffix+'.tmp')
+    tmp.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
+    try: os.chmod(tmp,0o600)
+    except OSError: pass
+    os.replace(tmp,path)
+    try: os.chmod(path,0o600)
+    except OSError: pass
 
-BASE = Path(__file__).resolve().parent
-LICENSE_FILE = BASE / "license.json"
-
-# کلید عمومی هنگام ساخت کلید فروشنده در این قسمت قرار می‌گیرد.
-PUBLIC_KEY_B64 = "PzndcsXiL9kvrM6NFa8ZswzIfXh0GodOyB0MAE+GvjU="
-
-DURATIONS = {
-    "1m": 30,
-    "2m": 60,
-    "3m": 90,
-    "4m": 120,
-    "5m": 150,
-    "6m": 180,
-    "1y": 365,
-}
-
-def now_utc():
-    return datetime.now(timezone.utc)
-
-def b64decode(value):
-    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
-
-def canonical(payload):
-    return json.dumps(
-        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    ).encode("utf-8")
-
-def verify_code(code):
+def _device_hash():
     try:
-        parts = str(code).strip().split(".")
-        if len(parts) != 3 or parts[0] != "NX1":
-            return None
-
-        payload_bytes = b64decode(parts[1])
-        signature = b64decode(parts[2])
-        payload = json.loads(payload_bytes.decode("utf-8"))
-
-        if canonical(payload) != payload_bytes:
-            return None
-
-        if PUBLIC_KEY_B64 == "PUBLIC_KEY_NOT_SET":
-            return None
-
-        public_bytes = base64.b64decode(PUBLIC_KEY_B64)
-        public_key = Ed25519PublicKey.from_public_bytes(public_bytes)
-        public_key.verify(signature, payload_bytes)
-
-        if payload.get("v") != 1:
-            return None
-
-        plan = payload.get("plan")
-        days = payload.get("days")
-
-        if plan == "custom":
-            if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 365:
-                return None
-        elif plan == "lifetime":
-            if days != 0 or payload.get("perpetual") is not True:
-                return None
-        elif plan in DURATIONS:
-            if days != DURATIONS[plan]:
-                return None
-        else:
-            return None
-
-        if not payload.get("id") or not payload.get("nonce"):
-            return None
-
-        return payload
+        data=json.loads(DEVICE_FILE.read_text(encoding='utf-8')); device_id=data.get('device_id')
+        if not isinstance(device_id,str) or len(device_id)<20: raise ValueError()
     except Exception:
-        return None
+        device_id=str(uuid.uuid4())+secrets.token_hex(16)
+        _atomic_json(DEVICE_FILE,{'device_id':device_id,'created_at':datetime.now(timezone.utc).isoformat()})
+    return hashlib.sha256(device_id.encode()).hexdigest()
 
-def load_license():
+def _rpc(name,payload):
+    req=urllib.request.Request(SUPABASE_URL+'/rest/v1/rpc/'+name,data=json.dumps(payload).encode(),method='POST',headers={'apikey':SUPABASE_PUBLISHABLE_KEY,'Authorization':'Bearer '+SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json','Accept':'application/json'})
+    with urllib.request.urlopen(req,timeout=TIMEOUT_SECONDS) as response: result=json.loads(response.read(65536).decode())
+    if not isinstance(result,dict): raise ValueError('پاسخ سرور لایسنس نامعتبر است.')
+    return result
+
+def _load():
     try:
-        data = json.loads(LICENSE_FILE.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else None
-    except Exception:
-        return None
+        d=json.loads(LICENSE_FILE.read_text(encoding='utf-8')); return d if isinstance(d,dict) else {}
+    except Exception: return {}
 
-def save_license(data):
-    temp = LICENSE_FILE.with_suffix(".tmp")
-    temp.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2),
-        encoding="utf-8"
-    )
-    temp.replace(LICENSE_FILE)
+def _save(d): _atomic_json(LICENSE_FILE,d)
 
-def activate(code):
-    payload = verify_code(code)
-    if not payload:
-        return False, "کد اشتراک نامعتبر است یا امضای آن تأیید نشد."
+def _activate_interactive(device_hash):
+    print('برای فعال‌سازی NEXORA، کد لایسنس اختصاصی را وارد کن.')
+    try: code=input('کد لایسنس: ').strip().upper()
+    except (EOFError,KeyboardInterrupt): print('\nفعال‌سازی لغو شد.'); return False
+    if not code: print('کد لایسنس وارد نشد.'); return False
+    try: result=_rpc('redeem_nexora_license',{'p_code':code,'p_device_hash':device_hash})
+    except (urllib.error.URLError,TimeoutError,OSError,ValueError) as exc: print('ارتباط با سرور لایسنس برقرار نشد: '+str(exc)); return False
+    if result.get('ok') is not True:
+        errors={'invalid_input':'فرمت کد لایسنس معتبر نیست.','invalid_or_used':'کد لایسنس نامعتبر است یا قبلاً فعال شده است.'}
+        print(errors.get(result.get('error'),'فعال‌سازی لایسنس ناموفق بود.')); return False
+    data={'code_hash':hashlib.sha256(code.encode()).hexdigest(),'device_hash':device_hash,'plan':result.get('plan'),'expires_at':result.get('expires_at'),'is_lifetime':result.get('is_lifetime') is True,'activated_at':datetime.now(timezone.utc).isoformat()}
+    try: _save(data)
+    except OSError as exc: print('ذخیره وضعیت لایسنس ناموفق بود: '+str(exc)); return False
+    print('لایسنس مادام‌العمر با موفقیت فعال شد.' if data['is_lifetime'] else 'اشتراک با موفقیت فعال شد؛ انقضا: '+str(data.get('expires_at')))
+    return True
 
-    old = load_license() or {}
-    if old.get("payload"):
-        return False, "این دستگاه قبلاً با یک کد فعال شده است."
-
-    now = now_utc()
-    expiry = now + timedelta(days=payload["days"])
-
-    signature = code.strip().split(".")[2]
-
-    data = {
-        "payload": payload,
-        "signature": signature,
-        "activated_at": now.isoformat(),
-        "expires_at": expiry.isoformat(),
-        "revoked": False,
-    }
-
-    try:
-        save_license(data)
-    except OSError:
-        return False, "ذخیره وضعیت اشتراک ناموفق بود."
-
-    return True, (
-        "اشتراک با موفقیت فعال شد؛ تاریخ انقضا: "
-        + expiry.strftime("%Y-%m-%d %H:%M UTC")
-    )
+def ensure_license():
+    device_hash=_device_hash(); data=_load(); code_hash=data.get('code_hash')
+    if not isinstance(code_hash,str) or len(code_hash)!=64 or data.get('device_hash')!=device_hash: return _activate_interactive(device_hash)
+    try: result=_rpc('check_nexora_device',{'p_code_hash':code_hash,'p_device_hash':device_hash})
+    except (urllib.error.URLError,TimeoutError,OSError,ValueError) as exc: print('برای بررسی اعتبار اشتراک به اینترنت نیاز است: '+str(exc)); return False
+    if result.get('ok') is not True: print('اعتبار لایسنس تأیید نشد: '+str(result.get('error','unknown'))); return False
+    print('لایسنس مادام‌العمر فعال است.' if result.get('is_lifetime') is True else 'اشتراک فعال است؛ انقضا: '+str(result.get('expires_at')))
+    return True
 
 def status():
-    data = load_license()
+    d=_load()
+    if not d.get('code_hash'): return {'active':False,'message':'اشتراک هنوز فعال نشده است.'}
+    return {'active':True,'plan':d.get('plan'),'is_lifetime':d.get('is_lifetime',False),'expires_at':d.get('expires_at')}
 
-    if not data:
-        return {"active": False, "message": "اشتراک هنوز فعال نشده است."}
-
-    if data.get("revoked"):
-        return {"active": False, "message": "اشتراک لغو شده است."}
-
-    payload = data.get("payload")
-    if not isinstance(payload, dict):
-        return {"active": False, "message": "کد اشتراک هنوز وارد نشده است."}
-
-    # امضای دیجیتال لایسنس ذخیره‌شده را دوباره بررسی می‌کنیم.
-    try:
-        public_bytes = base64.b64decode(PUBLIC_KEY_B64)
-        public_key = Ed25519PublicKey.from_public_bytes(public_bytes)
-        signature = b64decode(data["signature"])
-        public_key.verify(signature, canonical(payload))
-
-        if payload.get("v") != 1:
-            raise ValueError()
-        if payload.get("plan") not in DURATIONS:
-            raise ValueError()
-        if payload.get("days") != DURATIONS[payload["plan"]]:
-            raise ValueError()
-
-        issued_at = payload.get("issued")
-        if not isinstance(issued_at, str):
-            raise ValueError()
-
-        start = datetime.fromisoformat(data["activated_at"])
-        if start.tzinfo is None:
-            start = start.replace(tzinfo=timezone.utc)
-
-        # مدت از زمان اولین فعال‌سازی محاسبه می‌شود.
-        expiry = start + timedelta(days=payload["days"])
-        now = now_utc()
-    except Exception:
-        return {"active": False, "message": "اطلاعات اشتراک نامعتبر است."}
-
-    if now >= expiry:
-        return {
-            "active": False,
-            "message": "مدت اشتراک به پایان رسیده است.",
-            "expires_at": expiry.strftime("%Y-%m-%d %H:%M UTC"),
-            "days_left": 0,
-        }
-
-    remaining = expiry - now
-    return {
-        "active": True,
-        "message": "اشتراک فعال است.",
-        "plan": payload["plan"],
-        "expires_at": expiry.strftime("%Y-%m-%d %H:%M UTC"),
-        "days_left": remaining.days,
-    }
-
-def is_active():
-    return status()["active"]
-
-if __name__ == "__main__":
-    print("مدیریت اشتراک آفلاین NEXORA")
-    print(status()["message"])
+def is_active(): return ensure_license()
+if __name__=='__main__': print(status())
