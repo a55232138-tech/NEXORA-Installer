@@ -6,7 +6,8 @@ export DEBIAN_FRONTEND=noninteractive
 pkg update -y; dpkg --configure -a; apt-get -f install -y; pkg upgrade -y
 pkg install -y python python-cryptography gdbm libcrypt curl libcurl openssl
 apt-get install --reinstall -y curl libcurl openssl
-fetch(){ local url="$1" output="$2" tmp="${output}.part"; rm -f "$tmp"; if curl -fLsS --retry 2 --connect-timeout 20 "$url" -o "$tmp"; then mv "$tmp" "$output"; return 0; fi; if command -v wget >/dev/null 2>&1 && wget -q "$url" -O "$tmp"; then mv "$tmp" "$output"; return 0; fi; echo "دانلود ناموفق: $url"; rm -f "$tmp"; return 1; }
+fetch(){ local url="$1" output="$2"
+ local tmp="${output}.part"; rm -f "$tmp"; if curl -fLsS --retry 2 --connect-timeout 20 "$url" -o "$tmp"; then mv "$tmp" "$output"; return 0; fi; if command -v wget >/dev/null 2>&1 && wget -q "$url" -O "$tmp"; then mv "$tmp" "$output"; return 0; fi; echo "دانلود ناموفق: $url"; rm -f "$tmp"; return 1; }
 mkdir -p "$DEST"; cd "$DEST"
 FILES="nexora.py worker_entry.py license_manager.py enemy_feature.py love_messages.json config.json enemy_data.json license.json requirements.txt start.sh update.sh worker.sh"
 for file in $FILES; do case "$file" in license.json|config.json|enemy_data.json|device_id.json) [ -f "$file" ] && { echo "حفظ اطلاعات قبلی: $file"; continue; };; esac; echo "دریافت $file ..."; fetch "$BASE_URL/$file" "$file"; done
