@@ -1,4 +1,4 @@
-# NEXORA SELF V17 - Worker + performance patch, GIF reactions, Persian uptime
+# NEXORA SELF V16 - normal-to-media DC authorization, GIF reactions, Persian uptime
 import asyncio
 import json
 import os
@@ -24,37 +24,43 @@ def iran_now():
     return datetime.now(TEHRAN_TZ)
 
 async def _typewriter_edit(message_obj, full_text):
-    """Animate a message safely, always attempting to leave the complete text."""
+    """Reveal text character by character, without pausing at spaces."""
     edit_method = getattr(message_obj, "edit", None)
     if not callable(edit_method) or not isinstance(full_text, str) or len(full_text) <= 1:
         return False
+
+    last_error = None
     try:
-        frame_count = min(8, max(3, (len(full_text) + 35) // 36))
-        step = max(1, (len(full_text) + frame_count - 1) // frame_count)
-        for end in range(step, len(full_text), step):
+        for end in range(1, len(full_text) + 1):
             try:
                 await edit_method(full_text[:end])
-            except Exception as exc:
-                logging.info("یک فریم تایپ تدریجی رد شد؛ متن کامل پس از مکث کوتاه بازنویسی می‌شود.")
-                wait_seconds = getattr(exc, "seconds", None)
-                if not isinstance(wait_seconds, (int, float)):
-                    wait_seconds = 0.35
-                await asyncio.sleep(min(10.0, max(0.35, float(wait_seconds))))
-                break
-            await asyncio.sleep(0.32)
-    finally:
-        last_error = None
-        for delay in (0.0, 0.15, 0.3):
-            if delay:
-                await asyncio.sleep(delay)
-            try:
-                await edit_method(full_text)
                 last_error = None
-                break
+            except asyncio.CancelledError:
+                raise
             except Exception as exc:
                 last_error = exc
-        if last_error is not None:
-            logging.error("ثبت متن کامل پس از تایپ تدریجی ناموفق بود: %s", last_error)
+                wait = getattr(exc, "seconds", None)
+                delay = max(0.5, float(wait)) if isinstance(wait, (int, float)) else 0.5
+                logging.warning("Typewriter edit failed at character %s: %s", end, exc)
+                await asyncio.sleep(delay)
+                try:
+                    await edit_method(full_text[:end])
+                    last_error = None
+                except Exception as retry_exc:
+                    last_error = retry_exc
+                    logging.warning("Typewriter retry failed at character %s: %s", end, retry_exc)
+                    continue
+
+            if end < len(full_text) and full_text[end] != " ":
+                await asyncio.sleep(0.165)
+    finally:
+        try:
+            await edit_method(full_text)
+            last_error = None
+        except Exception as exc:
+            last_error = exc
+            logging.error("Final typewriter edit failed: %s", exc)
+
     return last_error is None
 
 
@@ -103,6 +109,12 @@ from spluspy import events
 from spluspy import helpers as splus_helpers
 from spluspy.tl import functions as splus_functions
 from spluspy.tl import types as splus_types
+
+# Fix missing functions global in SPlusPy send_file module.
+_splus_send_file_module = importlib.import_module("spluspy.methods.uploads.send_file")
+_splus_send_file_module.functions = splus_functions
+_splus_upload_file_module = importlib.import_module("spluspy.methods.uploads.upload_file")
+_splus_upload_file_module.functions = splus_functions
 
 BASE = Path(__file__).resolve().parent
 CONFIG_FILE = BASE / "config.json"
@@ -166,21 +178,6 @@ def save_config():
     )
 
 config = load_config()
-
-# Static command maps are built once at startup for a lighter command hot path.
-COMMAND_ALIASES = {
-    "پنل": "panel", "پینگ": "ping", "ساعت": "time", "وضعیت": "status",
-    "آپتایم": "uptime", "زمان‌فعال": "uptime", "آیدی": "ids",
-    "مدیا": "media_info", "تنظیم": "setting", "پیشوند": "prefix",
-    "مسدود": "block", "رفع": "unblock", "مسدودها": "blocked",
-    "ساعت‌اسم": "clockname", "ساعت-اسم": "clockname", "اسم": "name",
-    "بیو": "bio", "سین": "seen", "اکشن": "action", "تبدیل": "convert",
-}
-FORMAT_ALIASES = {
-    "بولد روشن": "قالب روشن bold", "بولد خاموش": "قالب خاموش bold",
-    "تک‌فاصله روشن": "قالب روشن mono", "تک‌فاصله خاموش": "قالب خاموش mono",
-    "نقل‌قول روشن": "قالب روشن quote", "نقل‌قول خاموش": "قالب خاموش quote",
-}
 # NEXORA commands use a fixed dot prefix to avoid treating ordinary text as commands.
 config["prefix"] = "."
 # Migrate old single-format settings to independent simultaneous toggles.
@@ -220,7 +217,6 @@ def load_love_messages():
 SESSION_PATH = os.environ.get("NEXORA_SESSION_PATH", str(BASE / "nexora_session"))
 client = spluspy.Client(SESSION_PATH)
 PROCESS_STARTED_AT = datetime.now(timezone.utc)
-ACCOUNT_ID = None
 MEDIA_DOWNLOAD_LOCK = asyncio.Lock()
 
 
@@ -413,9 +409,9 @@ def bold_clock(value):
     return value.translate(str.maketrans("0123456789", "𝟘𝟙𝟚𝟛𝟜𝟝𝟞𝟟𝟠𝟡"))
 
 def rotating_clock(value, now=None):
-    """Rotate the clock digit font on each five-minute boundary."""
+    """Rotate the clock digit font every minute."""
     now = now or iran_now()
-    font_index = int(now.timestamp() // 300) % len(CLOCK_FONT_SETS)
+    font_index = int(now.timestamp() // 60) % len(CLOCK_FONT_SETS)
     return value.translate(str.maketrans("0123456789", CLOCK_FONT_SETS[font_index]))
 
 
@@ -458,13 +454,17 @@ async def update_profile_clock():
                 config["profile_clock_last_written_last_name"] = display_last
                 save_config()
 
-            await asyncio.sleep(300)
+            now_after = iran_now()
+            delay = 60 - now_after.second - now_after.microsecond / 1_000_000
+            await asyncio.sleep(max(0.5, delay))
 
         except asyncio.CancelledError:
             raise
         except Exception:
             logging.exception("به‌روزرسانی ساعت پروفایل ناموفق بود.")
-            await asyncio.sleep(300)
+            now_after = iran_now()
+            delay = 60 - now_after.second - now_after.microsecond / 1_000_000
+            await asyncio.sleep(max(0.5, delay))
 
 
 async def start_profile_clock():
@@ -613,7 +613,7 @@ PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 .مدیا                 مشخصات فایل رسانه‌ای پیام ریپلای‌شده
 .ساعت پیام روشن       افزودن ساعت به پیام‌ها
 .ساعت پیام خاموش      حذف ساعت از پیام‌ها
-.ساعت‌اسم روشن        ساعت در نام خانوادگی؛ تغییر فونت هر ۵ دقیقه
+.ساعت‌اسم روشن        ساعت در نام خانوادگی؛ تغییر فونت هر ۱ دقیقه
 .ساعت‌اسم خاموش       بازگردانی نام اصلی
 .مسدود شناسه          مسدودکردن کاربر
 .رفع شناسه            رفع مسدودی کاربر
@@ -645,7 +645,7 @@ PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 .سیو (ذخیره کامل پیام ریپلای‌شده)
 
 【 سرگرمی 】
-.ری اکشن (با ریپلای)  واکنش تصادفی با فاصله امن
+.ری اکشن (با ریپلای)  واکنش فقط روی پیام ریپلای‌شده       .ری اکشن گروه  واکنش خودکار همین گروه
 .حذف ری اکشن          توقف واکنش
 .قلب عشق              قلب رنگی فقط با حاشیه
 .ساخت عشق             ساخت قلب متنی
@@ -777,8 +777,17 @@ async def _reply_sender_id(event):
 spam_tasks = {}
 # NEXORA_REACTIONS_AND_EMOJI_ART
 reaction_tasks = {}  # chat key -> set of pending background reaction tasks
+reaction_locks = {}
 reaction_enabled_chats = set()
-REACTION_PALETTE = ("👍", "❤️", "🔥", "😂", "😢", "👏", "😍", "✨", "🥰", "💯")
+REACTION_PALETTE = tuple(dict.fromkeys((
+    "❤️", "👍", "🤣", "🔥", "🙏", "😁", "👎", "👏",
+    "💔", "😭", "👌", "😘", "😐", "🥰", "😱", "😍",
+    "😡", "🤔", "🤩", "😢", "😎", "🎉", "🤯", "🤗",
+    "🤪", "👀", "🤷‍♀️", "🤷‍♂️", "👻", "🙈", "🤬", "😴",
+    "😇", "😨", "😈", "🤝", "🤮", "🗿", "💯", "💘",
+    "🙉", "🙊", "🤓", "🌚", "🕊️", "🏆", "✍️", "👾",
+    "🤡", "⚡"
+)))
 HEART_COLORS = ("❤️", "🧡", "💛", "💚", "🩵", "💙", "💜", "🤎", "🩶", "🤍", "🩷")
 def _love_ascii_art():
     return "عشق من، این قلب برای تو 💗\n\n" + "\n".join([
@@ -835,7 +844,7 @@ async def _animate_heart(message_obj, prefix_text="", four_at_end=False):
 
 def _parse_reaction_emojis(command):
     """Use a built-in safe palette; the command intentionally takes no arguments."""
-    return ["👍", "❤️", "🔥", "😂", "😢", "👏", "😍"]
+    return list(REACTION_PALETTE)
 
 
 def _resolve_reaction_message(candidate):
@@ -904,13 +913,16 @@ def _schedule_reaction(target_message, chat_id, emoji=None):
     """Queue one reaction without holding up the message event handler."""
     key = str(chat_id)
     task_set = reaction_tasks.setdefault(key, set())
+    lock = reaction_locks.setdefault(key, asyncio.Lock())
     async def runner():
         try:
-            await _apply_reaction(target_message, chat_id, emoji or random.choice(REACTION_PALETTE))
+            async with lock:
+                await _apply_reaction(target_message, chat_id, emoji or random.choice(REACTION_PALETTE))
+                await asyncio.sleep(0.2)
         except asyncio.CancelledError:
             raise
         except Exception:
-            logging.warning("Automatic reaction failed for chat %s: %s", chat_id, exc_info=True)
+            logging.warning("Automatic reaction failed for chat %s", chat_id, exc_info=True)
         finally:
             current = reaction_tasks.get(key)
             if current is not None:
@@ -948,7 +960,11 @@ async def on_message(client, event):
 
         # Queue reactions before any moderation/protection handler can return.
         # This keeps the reaction feature independent from group-protection logic.
-        if not is_outgoing and chat_id is not None and str(chat_id) in reaction_enabled_chats:
+        if (
+            not is_outgoing
+            and chat_id is not None
+            and str(chat_id) in reaction_enabled_chats
+        ):
             reaction_target = _resolve_reaction_message(event)
             if getattr(reaction_target, "id", None) is not None:
                 _schedule_reaction(reaction_target, chat_id)
@@ -980,38 +996,48 @@ async def on_message(client, event):
                 logging.exception("Love ASCII art generation failed")
             return
 
-        if is_outgoing and text.startswith(prefix) and feature_text.strip() in ("ری اکشن", "ری‌اکشن", "ریاکشن"):
+        if is_outgoing and text.startswith(prefix) and feature_text.replace("‌", " ").strip() in ("ری اکشن", "ریاکشن"):
             try:
+                if chat_id is None:
+                    await event.reply("شناسه گفتگو پیدا نشد.")
+                    return
                 emojis = _parse_reaction_emojis(feature_text)
                 target = await event.get_reply_message()
                 if target is None:
-                    await event.reply("برای شروع، دستور .ری اکشن را روی پیام موردنظر ریپلای کن.")
+                    await event.reply("برای واکنش، روی پیام موردنظر ریپلای کن.")
                     return
                 if not emojis:
                     await event.reply("ایموجی‌های پیش‌فرض در دسترس نیستند.")
                     return
-                await event.reply("⏳ ری‌اکشن در حال فعال‌سازی است...")
-                first_emoji = random.choice(emojis)
-                await _apply_reaction(target, chat_id, first_emoji)
-                reaction_enabled_chats.add(str(chat_id))
-                await event.reply("✅ ری‌اکشن خودکار فعال شد؛ از این پس برای هر پیام جدید در همین گفتگو یک واکنش ثبت می‌شود.\nبرای توقف: .حذف ری اکشن")
+                _schedule_reaction(target, chat_id, random.choice(emojis))
+                await event.reply("✅ فقط روی پیام ریپلای‌شده واکنش ثبت شد. برای حالت گروهی: .ری اکشن گروه")
             except Exception:
-                logging.exception("Starting persistent reaction failed")
-                try:
-                    await event.reply("فعال‌سازی ری‌اکشن ناموفق بود؛ گزارش خطا ثبت شد. اگر محدودیت واکنش از سمت سرور باشد، ربات آن را دور نمی‌زند.")
-                except Exception:
-                    pass
+                logging.exception("One-shot reaction failed")
+                await event.reply("ثبت واکنش ناموفق بود؛ گزارش خطا ثبت شد.")
             return
 
-        if is_outgoing and text.startswith(prefix) and feature_text in ("حذف ری اکشن", "حذف ری‌اکشن", "ری اکشن حذف"):
+        if is_outgoing and text.startswith(prefix) and feature_text.replace("‌", " ").strip() in ("ری اکشن گروه", "ری اکشن خودکار"):
+            if chat_id is None:
+                await event.reply("شناسه گفتگو پیدا نشد.")
+                return
+            reaction_enabled_chats.add(str(chat_id))
+            await event.reply("✅ واکنش خودکار پیام‌های جدید این گفتگو فعال شد. برای توقف: .حذف ری اکشن")
+            return
+
+        if is_outgoing and text.startswith(prefix) and feature_text.replace("‌", " ").strip() in ("حذف ری اکشن", "ری اکشن حذف"):
+            if chat_id is None:
+                await event.reply("شناسه گفتگو پیدا نشد.")
+                return
             await event.reply("⏳ در حال متوقف‌کردن ری‌اکشن...")
-            reaction_enabled_chats.discard(str(chat_id))
-            pending = reaction_tasks.pop(str(chat_id), None)
+            key = str(chat_id)
+            reaction_enabled_chats.discard(key)
+            pending = reaction_tasks.pop(key, None)
             if pending:
                 for task in list(pending):
                     if not task.done():
                         task.cancel()
-            await event.reply("✅ ری‌اکشن خودکار این گفتگو متوقف شد." if str(chat_id) not in reaction_enabled_chats else "ری‌اکشن فعال است.")
+            reaction_locks.pop(key, None)
+            await event.reply("✅ ری‌اکشن خودکار همین گروه متوقف شد.")
             return
 
         # تمام فرمان‌ها فقط با پیشوند نقطه اجرا می‌شوند؛ متن عادی هرگز فرمان نیست.
@@ -1125,6 +1151,7 @@ async def on_message(client, event):
                                 cancelled += 1
                     task_map.clear()
                 reaction_enabled_chats.clear()
+                reaction_locks.clear()
                 global _scheduler_task
                 if _scheduler_task is not None and not _scheduler_task.done():
                     _scheduler_task.cancel()
@@ -2118,7 +2145,35 @@ async def on_message(client, event):
 
                 reply_msg = await event.get_reply_message()
 
-                # اگر روی پیام ریپلای شده باشد، همان پیام ارسال می‌شود.
+                # قابلیت افزوده‌شده: اگر هم ریپلای وجود داشته باشد و هم متن بعد از
+                # تعداد آمده باشد، همان متن به پیام هدف ریپلای می‌شود.
+                # تعداد، فاصله ۰٫۰۵ ثانیه و سازوکار توقف فعلی دست‌نخورده می‌مانند.
+                if reply_msg and len(spam_parts) == 3:
+                    spam_text = spam_parts[2]
+                    reply_message_id = getattr(reply_msg, "id", None)
+                    if reply_message_id is None:
+                        await event.reply("شناسه پیام موردنظر برای ریپلای دریافت نشد.")
+                        return
+
+                    async def run_reply_text_spam():
+                        try:
+                            for _ in range(count):
+                                await client.send_message(
+                                    chat_id, spam_text, reply_to=reply_message_id
+                                )
+                                await asyncio.sleep(0.05)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception:
+                            logging.exception("Reply text spam failed")
+                        finally:
+                            spam_tasks.pop(chat_id, None)
+
+                    spam_tasks[chat_id] = _spawn_task(run_reply_text_spam())
+                    await event.reply(f"ارسال {count} پاسخ «{spam_text}» به پیام انتخاب‌شده شروع شد.")
+                    return
+
+                # اگر فقط ریپلای شده باشد، رفتار قبلیِ تکرار همان پیام حفظ می‌شود.
                 if reply_msg:
                     media_path = None
                     try:
@@ -2155,7 +2210,7 @@ async def on_message(client, event):
                                         logging.exception("Spam file cleanup failed")
                                 spam_tasks.pop(chat_id, None)
 
-                        spam_tasks[chat_id] = asyncio.create_task(run_reply_spam())
+                        spam_tasks[chat_id] = _spawn_task(run_reply_spam())
                         await event.reply(f"ارسال مجدد پیام {count} بار شروع شد.")
                         return
 
@@ -2180,7 +2235,7 @@ async def on_message(client, event):
                         finally:
                             spam_tasks.pop(chat_id, None)
 
-                    spam_tasks[chat_id] = asyncio.create_task(run_text_spam())
+                    spam_tasks[chat_id] = _spawn_task(run_text_spam())
                     await event.reply(f"ارسال {count} پیام شروع شد.")
                     return
 
@@ -2194,9 +2249,37 @@ async def on_message(client, event):
             command = command_token.lower()
             argument = parts[1].strip() if len(parts) > 1 else ""
 
-            command = COMMAND_ALIASES.get(command, command)
+            aliases = {
+                "پنل": "panel",
+                "پینگ": "ping",
+                "ساعت": "time",
+                "وضعیت": "status",
+                "آپتایم": "uptime",
+                "زمان‌فعال": "uptime",
+                "آیدی": "ids",
+                "مدیا": "media_info",
+                "تنظیم": "setting",
+                "پیشوند": "prefix",
+                "مسدود": "block",
+                "رفع": "unblock",
+                "مسدودها": "blocked",
+                "ساعت‌اسم": "clockname",
+                "ساعت-اسم": "clockname",
+                "اسم": "name",
+                "بیو": "bio",
+                "سین": "seen",
+                "اکشن": "action",
+                "تبدیل": "convert",
+
+            }
+            command = aliases.get(command, command)
+            format_aliases = {
+                "بولد روشن": "قالب روشن bold", "بولد خاموش": "قالب خاموش bold",
+                "تک‌فاصله روشن": "قالب روشن mono", "تک‌فاصله خاموش": "قالب خاموش mono",
+                "نقل‌قول روشن": "قالب روشن quote", "نقل‌قول خاموش": "قالب خاموش quote",
+            }
             if text_command := (text[len(prefix):].strip() if text.startswith(prefix) else text):
-                normalized_format = FORMAT_ALIASES.get(text_command)
+                normalized_format = format_aliases.get(text_command)
                 if normalized_format:
                     command_text = normalized_format
                     command = "format_alias"
@@ -2205,10 +2288,8 @@ async def on_message(client, event):
             if command_text == "پنل":
                 panel_text = PANEL_HOME
                 try:
-                    account_id = ACCOUNT_ID
-                    if account_id is None:
-                        me = await client.get_me()
-                        account_id = getattr(me, "id", None)
+                    me = await client.get_me()
+                    account_id = getattr(me, "id", None)
                     panel_text += (
                         "\n【 شناسه‌ها 】\n"
                         f"آیدی حساب: {account_id if account_id is not None else 'دریافت نشد'}\n"
@@ -2296,7 +2377,7 @@ async def on_message(client, event):
                         config["profile_clock_random_emoji"] = False
                         save_config()
                         await start_profile_clock()
-                        await event.reply("ساعت اسم روشن شد؛ فونت آن هر ۵ دقیقه تغییر می‌کند و ایموجی ندارد.")
+                        await event.reply("ساعت اسم روشن شد؛ فونت آن هر ۱ دقیقه تغییر می‌کند و ایموجی ندارد.")
                     except Exception:
                         logging.exception("روشن‌کردن ساعت پروفایل ناموفق بود.")
                         await event.reply("روشن‌کردن ساعت ناموفق بود؛ گزارش خطا ثبت شد.")
@@ -2992,26 +3073,6 @@ async def on_message(client, event):
         if is_outgoing:
             return
 
-        # Enemy replies run before optional features to minimize response latency.
-        # No delay is added; the gradual-typing implementation remains untouched.
-        if (
-            incoming_private
-            and text
-            and enemy_feature.data.get("enabled", False)
-        ):
-            enemy_sender_id = getattr(event, "sender_id", None)
-            if enemy_sender_id is None:
-                enemy_sender = getattr(event, "sender", None)
-                enemy_sender_id = getattr(enemy_sender, "id", None) if enemy_sender else None
-            if enemy_sender_id is not None and str(enemy_sender_id) in ENEMY_IDS:
-                enemy_phrase = enemy_feature.random_phrase()
-                if enemy_phrase:
-                    try:
-                        await event.reply(enemy_phrase)
-                    except Exception:
-                        logging.exception("پاسخ فوری دشمن ارسال نشد.")
-                return
-
         if config.get("auto_seen_enabled") and chat_id is not None:
             _schedule_read_history(chat_id)
 
@@ -3047,6 +3108,25 @@ async def on_message(client, event):
         # پیام‌های بدون متنِ سایر کاربران وارد پردازش‌های عادی نشوند.
         if not text:
             return
+
+        # پاسخ فوری دشمن: فقط پیوی، فقط پیام دریافتی، بدون sleep یا ساخت set در هر پیام.
+        if (
+            incoming_private
+            and not is_outgoing
+            and enemy_feature.data.get("enabled", False)
+        ):
+            enemy_sender_id = getattr(event, "sender_id", None)
+            if enemy_sender_id is None:
+                enemy_sender = getattr(event, "sender", None)
+                enemy_sender_id = getattr(enemy_sender, "id", None) if enemy_sender else None
+            if enemy_sender_id is not None and str(enemy_sender_id) in ENEMY_IDS:
+                enemy_phrase = enemy_feature.random_phrase()
+                if enemy_phrase:
+                    try:
+                        await event.reply(enemy_phrase)
+                    except Exception:
+                        logging.exception("پاسخ فوری دشمن ارسال نشد.")
+                return
 
         # متن‌های فحش فقط با فرمان صریح و ریپلای ارسال می‌شوند؛ پاسخ خودکار به افراد حذف شده است.
         # پاسخ آفلاین فقط در صورت فعال بودن حالت آفلاین اجرا می‌شود.
@@ -3084,27 +3164,24 @@ async def main():
     print("اطلاعات ورود را فقط در همین ترمینال امن سرور وارد کن؛ آن‌ها را برای کسی ارسال نکن.")
     try:
         await client.start()
-        global ACCOUNT_ID
-        try:
-            me = await client.get_me()
-            ACCOUNT_ID = getattr(me, "id", None)
-        except Exception:
-            logging.debug("شناسه حساب در شروع دریافت نشد؛ پنل در صورت نیاز دوباره تلاش می‌کند.", exc_info=True)
-        # A customer worker must never become ready unless its saved session is authorized.
-        authorized = await client.is_user_authorized()
-        if not authorized:
-            raise RuntimeError("SESSION_NOT_AUTHORIZED")
+        worker_mode = os.environ.get("NEXORA_WORKER_MODE") == "1"
         ready_file = BASE / "worker_ready.json"
-        ready_tmp = BASE / "worker_ready.json.tmp"
-        ready_payload = {
-            "pid": os.getpid(),
-            "ready_at": datetime.now(timezone.utc).isoformat(),
-        }
-        ready_tmp.write_text(json.dumps(ready_payload, ensure_ascii=False), encoding="utf-8")
-        os.chmod(ready_tmp, 0o600)
-        os.replace(ready_tmp, ready_file)
-        os.chmod(ready_file, 0o600)
-        print("ورود انجام شد؛ Worker مجاز و آماده است.")
+        if worker_mode:
+            authorized = await client.is_user_authorized()
+            if not authorized:
+                raise RuntimeError("SESSION_NOT_AUTHORIZED")
+            ready_tmp = BASE / "worker_ready.json.tmp"
+            ready_tmp.write_text(
+                json.dumps({
+                    "pid": os.getpid(),
+                    "ready_at": datetime.now(timezone.utc).isoformat(),
+                }, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            os.chmod(ready_tmp, 0o600)
+            os.replace(ready_tmp, ready_file)
+            os.chmod(ready_file, 0o600)
+        print("ورود انجام شد؛ منتظر پیام‌ها هستیم.")
         if config.get("scheduled_messages"):
             start_scheduler()
 
@@ -3131,6 +3208,15 @@ async def main():
     except Exception:
         logging.exception("اجرای برنامه با خطا مواجه شد.")
     finally:
+        if os.environ.get("NEXORA_WORKER_MODE") == "1":
+            try:
+                ready_file = BASE / "worker_ready.json"
+                if ready_file.is_file():
+                    payload = json.loads(ready_file.read_text(encoding="utf-8"))
+                    if int(payload.get("pid", -1)) == os.getpid():
+                        ready_file.unlink()
+            except Exception:
+                logging.debug("پاک‌سازی نشانگر آمادگی Worker انجام نشد.", exc_info=True)
         try:
             if client.is_connected():
                 client.disconnect()
