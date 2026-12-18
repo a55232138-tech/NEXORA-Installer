@@ -409,10 +409,8 @@ def bold_clock(value):
     return value.translate(str.maketrans("0123456789", "𝟘𝟙𝟚𝟛𝟜𝟝𝟞𝟟𝟠𝟡"))
 
 def rotating_clock(value, now=None):
-    """Rotate the clock digit font every minute."""
-    now = now or iran_now()
-    font_index = int(now.timestamp() // 60) % len(CLOCK_FONT_SETS)
-    return value.translate(str.maketrans("0123456789", CLOCK_FONT_SETS[font_index]))
+    """Use one fixed bold digit font for the Iran profile clock."""
+    return value.translate(str.maketrans("0123456789", "𝟎𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖𝟗"))
 
 
 def remove_clock_prefix(name):
@@ -948,6 +946,7 @@ def _schedule_read_history(chat_id):
 
 @client.on_message()
 async def on_message(client, event):
+    global ENEMY_IDS
     try:
         text = (getattr(event, "raw_text", None) or "").strip()
 
@@ -968,6 +967,31 @@ async def on_message(client, event):
             reaction_target = _resolve_reaction_message(event)
             if getattr(reaction_target, "id", None) is not None:
                 _schedule_reaction(reaction_target, chat_id)
+
+        # پاسخ دشمن در اولین فرصت؛ هم گروه و هم پی‌وی، بدون sleep و بدون صف.
+        if not is_outgoing and enemy_feature.data.get("enabled", False):
+            enemy_sender_id = getattr(event, "sender_id", None)
+            if enemy_sender_id is None:
+                enemy_sender = getattr(event, "sender", None)
+                enemy_sender_id = getattr(enemy_sender, "id", None) if enemy_sender else None
+            if enemy_sender_id is None:
+                message = getattr(event, "message", None)
+                enemy_sender_id = getattr(message, "sender_id", None) if message is not None else None
+                if enemy_sender_id is None and message is not None:
+                    sender = getattr(message, "sender", None)
+                    enemy_sender_id = getattr(sender, "id", None) if sender else None
+
+            if enemy_sender_id is not None and str(enemy_sender_id) in ENEMY_IDS:
+                enemy_phrase = enemy_feature.random_phrase()
+                if enemy_phrase:
+                    try:
+                        await event.reply(enemy_phrase)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        logging.exception("پاسخ فوری دشمن ارسال نشد.")
+                return
+
 
         # ارسال ❤️: قلب کامل و متقارن، بدون متن؛ رنگ کل قلب هماهنگ عوض می‌شود.
         if is_outgoing and text.strip() == "❤️":
@@ -1822,19 +1846,7 @@ async def on_message(client, event):
             enemy_data = enemy_feature.data
 
             if command_text in ("تنظیم دشمن", "حذف دشمن"):
-                reply_message = None
-                get_reply = getattr(event, "get_reply_message", None)
-
-                if callable(get_reply):
-                    try:
-                        reply_message = await get_reply()
-                    except Exception as e:
-                        print("خطا در دریافت پیام ریپلای‌شده:", repr(e))
-
-                if reply_message is None:
-                    base_message = getattr(event, "message", None)
-                    if base_message is not None:
-                        reply_message = getattr(base_message, "reply_to_message", None)
+                reply_message, uid = await _reply_sender_id(event)
 
                 if reply_message is None:
                     await event.reply(
@@ -1842,23 +1854,16 @@ async def on_message(client, event):
                     )
                     return
 
-                sender = getattr(reply_message, "sender", None)
-                uid = getattr(sender, "id", None)
-
-                if uid is None:
-                    uid = getattr(reply_message, "sender_id", None)
-
                 if uid is None:
                     await event.reply(
                         "شناسه فرستنده از پیام ریپلای‌شده قابل تشخیص نیست."
                     )
                     return
 
-                uid = str(uid)
+                uid = str(uid).strip()
 
                 if command_text == "تنظیم دشمن":
                     if enemy_feature.add_enemy(uid):
-                        global ENEMY_IDS
                         ENEMY_IDS = ENEMY_IDS | {uid}
                         await event.reply("یه خار کونی مادر جنده به لیست گایش‌ها پیوست 👺✨")
                     else:
@@ -2377,7 +2382,7 @@ async def on_message(client, event):
                         config["profile_clock_random_emoji"] = False
                         save_config()
                         await start_profile_clock()
-                        await event.reply("ساعت اسم روشن شد؛ فونت آن هر ۱ دقیقه تغییر می‌کند و ایموجی ندارد.")
+                        await event.reply("✅ ساعت اسم با موفقیت فعال شد!\n\n⏰ زمان نمایش‌داده‌شده بر اساس ساعت ایران است و هر دقیقه به‌روزرسانی می‌شود.\n\n⚡ NEXORA SELF")
                     except Exception:
                         logging.exception("روشن‌کردن ساعت پروفایل ناموفق بود.")
                         await event.reply("روشن‌کردن ساعت ناموفق بود؛ گزارش خطا ثبت شد.")
@@ -3108,25 +3113,6 @@ async def on_message(client, event):
         # پیام‌های بدون متنِ سایر کاربران وارد پردازش‌های عادی نشوند.
         if not text:
             return
-
-        # پاسخ فوری دشمن: فقط پیوی، فقط پیام دریافتی، بدون sleep یا ساخت set در هر پیام.
-        if (
-            incoming_private
-            and not is_outgoing
-            and enemy_feature.data.get("enabled", False)
-        ):
-            enemy_sender_id = getattr(event, "sender_id", None)
-            if enemy_sender_id is None:
-                enemy_sender = getattr(event, "sender", None)
-                enemy_sender_id = getattr(enemy_sender, "id", None) if enemy_sender else None
-            if enemy_sender_id is not None and str(enemy_sender_id) in ENEMY_IDS:
-                enemy_phrase = enemy_feature.random_phrase()
-                if enemy_phrase:
-                    try:
-                        await event.reply(enemy_phrase)
-                    except Exception:
-                        logging.exception("پاسخ فوری دشمن ارسال نشد.")
-                return
 
         # متن‌های فحش فقط با فرمان صریح و ریپلای ارسال می‌شوند؛ پاسخ خودکار به افراد حذف شده است.
         # پاسخ آفلاین فقط در صورت فعال بودن حالت آفلاین اجرا می‌شود.
