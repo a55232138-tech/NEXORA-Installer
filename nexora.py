@@ -241,8 +241,20 @@ clock_lock = asyncio.Lock()
 banner_task = None
 banner_lock = asyncio.Lock()
 
-# FORWARD_LOOP_V1 — replay the selected chat history oldest-to-newest.
+# FORWARD_LOOP_V2 — preserve peer type using SPlusPy marked chat IDs.
 forward_loop_task = None
+
+
+async def _forward_marked_chat_id(event):
+    """Resolve the event chat and store its marked ID (user, group, or channel)."""
+    chat = getattr(event, "chat", None)
+    if chat is None:
+        get_chat = getattr(event, "get_chat", None)
+        if callable(get_chat):
+            chat = await _maybe_await(get_chat())
+    if chat is None:
+        return None
+    return int(await _maybe_await(client.get_peer_id(chat)))
 
 
 async def forward_history_loop():
@@ -256,8 +268,12 @@ async def forward_history_loop():
             save_config()
             return
         try:
+            # Resolve marked IDs to typed entities before reading/forwarding.
+            # Positive raw IDs lose the peer type and may be mistaken for users.
+            source_entity = await client.get_entity(int(source_id))
+            destination_entity = await client.get_input_entity(int(destination_id))
             sent_count = 0
-            async for message in client.iter_messages(int(source_id), reverse=True):
+            async for message in client.iter_messages(source_entity, reverse=True):
                 if not config.get("forward_loop_enabled", False):
                     break
                 if getattr(message, "id", None) is None:
@@ -268,7 +284,7 @@ async def forward_history_loop():
                     logging.debug("پیام غیرقابل‌فوروارد نادیده گرفته شد: %s", type(message).__name__)
                     continue
                 try:
-                    await message.forward(int(destination_id))
+                    await message.forward(destination_entity)
                     sent_count += 1
                 except asyncio.CancelledError:
                     raise
@@ -1137,21 +1153,31 @@ async def on_message(client, event):
             command_text = text[len(prefix):].strip()
             normalized_command = command_text.replace("‌", " ").strip()
             if normalized_command == "فوروارد مبدأ":
-                if chat_id is None:
-                    await event.reply("❌ شناسه این گفتگو پیدا نشد.")
+                try:
+                    marked_chat_id = await _forward_marked_chat_id(event)
+                except Exception:
+                    logging.exception("خطا در تشخیص نوع گفتگوی مبدأ.")
+                    marked_chat_id = None
+                if marked_chat_id is None:
+                    await event.reply("❌ شناسه یا نوع این گفتگو تشخیص داده نشد؛ دوباره داخل خود گفتگو دستور را بفرست.")
                     return
-                config["forward_source_chat_id"] = str(chat_id)
+                config["forward_source_chat_id"] = str(marked_chat_id)
                 save_config()
-                await event.reply("✅ این گفتگو به‌عنوان مبدأ فوروارد ذخیره شد. مقصد را در گفتگوی موردنظر با .فوروارد روشن تعیین کن.")
+                await event.reply(f"✅ مبدأ ذخیره شد. شناسه علامت‌دار: {marked_chat_id}\nحالا در گفتگوی مقصد .فوروارد روشن را بفرست.")
                 return
             if normalized_command == "فوروارد روشن":
                 if not config.get("forward_source_chat_id"):
                     await event.reply("❌ اول داخل کانال/گفتگوی مبدأ دستور .فوروارد مبدأ را بفرست.")
                     return
-                if chat_id is None:
-                    await event.reply("❌ شناسه گفتگوی مقصد پیدا نشد.")
+                try:
+                    marked_chat_id = await _forward_marked_chat_id(event)
+                except Exception:
+                    logging.exception("خطا در تشخیص نوع گفتگوی مقصد.")
+                    marked_chat_id = None
+                if marked_chat_id is None:
+                    await event.reply("❌ شناسه یا نوع گفتگوی مقصد تشخیص داده نشد؛ دوباره داخل خود گفتگو دستور را بفرست.")
                     return
-                config["forward_destination_chat_id"] = str(chat_id)
+                config["forward_destination_chat_id"] = str(marked_chat_id)
                 config["forward_loop_enabled"] = True
                 save_config()
                 start_forward_history_loop()
