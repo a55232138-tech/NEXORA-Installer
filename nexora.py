@@ -1366,11 +1366,11 @@ async def on_message(client, event):
                     warning = "\nفقط کاربران موجود در فهرست بلاک سروش؛ گروه‌ها و کانال‌ها دست‌نخورده می‌مانند."
                 await event.reply(
                     f"پیش‌نمایش عملیات: {label}\nتعداد: {len(targets)}{warning}"
-                    "\nبرای اجرا .تأیید عملیات را بفرست؛ برای انصراف .لغو عملیات"
+                    "\nبرای اجرا .انجام عملیات را بفرست؛ برای انصراف .لغو عملیات"
                 )
                 return
 
-            if normalized_command == "تأیید عملیات":
+            if normalized_command == "انجام عملیات":
                 if _bulk_pending_operation is None:
                     await event.reply("عملیات منتظری برای تأیید وجود ندارد.")
                     return
