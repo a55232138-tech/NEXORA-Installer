@@ -1083,6 +1083,27 @@ _bulk_operation_task = None
 async def _bulk_collect_dialogs(operation):
     """Collect only the dialog types explicitly selected by each bulk command."""
     targets = []
+    if operation == "unblock_users":
+        # Read the account's actual blocked-user list, including pagination.
+        offset = 0
+        seen = set()
+        while True:
+            result = await client(splus_functions.contacts.GetBlockedRequest(
+                offset=offset, limit=100
+            ))
+            users = list(getattr(result, "users", None) or [])
+            blocked = list(getattr(result, "blocked", None) or [])
+            for user in users:
+                user_id = getattr(user, "id", None)
+                if user_id is not None and user_id not in seen:
+                    seen.add(user_id)
+                    targets.append(user)
+            count = getattr(result, "count", None)
+            page_size = len(blocked) if blocked else len(users)
+            if not page_size or (count is not None and offset + page_size >= count):
+                break
+            offset += page_size
+        return targets
     if operation == "restore_archived":
         async for dialog in client.iter_dialogs(folder=1):
             entity = getattr(dialog, "entity", None)
@@ -1135,8 +1156,10 @@ async def _bulk_execute_operation(operation, targets):
                 elif operation == "block_private_users":
                     # SPlusPy's block_user wrapper incorrectly passes a list
                     # to BlockRequest, whose schema expects one InputPeer.
-                    # Invoke the request directly with the resolved user entity.
                     await client(splus_functions.contacts.BlockRequest(id=entity))
+                elif operation == "unblock_users":
+                    # The library wrapper has the same list-vs-single-peer bug.
+                    await client(splus_functions.contacts.UnblockRequest(id=entity))
                 done += 1
             except asyncio.CancelledError:
                 raise
@@ -1289,7 +1312,8 @@ async def on_message(client, event):
                 "بازگردانی همه آرشیو": ("restore_archived", "گفتگوهای آرشیوشده"),
                 "حذف همه پیوی": ("delete_private", "پیوی‌های کاربران"),
                 "ترک همه کانال": ("leave_channels", "کانال‌های پخشی"),
-                "بلاک کاربران پیوی": ("block_private_users", "کاربران پیوی که آخرین پیامشان ورودی بوده"),
+                "بلاک کاربران پیوی": ("block_private_users", "کاربران واقعی پیوی"),
+                "آن‌بلاک همه کاربران بلاک‌شده": ("unblock_users", "تمام کاربران موجود در فهرست بلاک"),
             }
             if normalized_command in bulk_commands:
                 if _bulk_operation_task is not None and not _bulk_operation_task.done():
@@ -1312,7 +1336,9 @@ async def on_message(client, event):
                 elif operation == "leave_channels":
                     warning = "\n⚠️ خروج از کانال‌ها انجام می‌شود و بازگشت خودکار ندارند."
                 elif operation == "block_private_users":
-                    warning = "\nفقط پیوی کاربران واقعی با آخرین پیام ورودی؛ ربات‌ها، گروه‌ها و کانال‌ها مستثنا هستند."
+                    warning = "\nفقط کاربران واقعی پیوی؛ ربات‌ها، گروه‌ها و کانال‌ها مستثنا هستند."
+                elif operation == "unblock_users":
+                    warning = "\nفقط کاربران موجود در فهرست بلاک سروش؛ گروه‌ها و کانال‌ها دست‌نخورده می‌مانند."
                 await event.reply(
                     f"پیش‌نمایش عملیات: {label}\nتعداد: {len(targets)}{warning}"
                     "\nبرای اجرا .تأیید عملیات را بفرست؛ برای انصراف .لغو عملیات"
