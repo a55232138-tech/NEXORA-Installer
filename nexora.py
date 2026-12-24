@@ -146,6 +146,10 @@ DEFAULT_CONFIG = {
     "banner_interval_seconds": 3600,
     "love_enabled": False,
     "love_target_id": "",
+    "forward_source_chat_id": "",
+    "forward_destination_chat_id": "",
+    "forward_loop_enabled": False,
+    "forward_delay_seconds": 0.7,
 }
 
 logging.basicConfig(
@@ -236,6 +240,60 @@ clock_task = None
 clock_lock = asyncio.Lock()
 banner_task = None
 banner_lock = asyncio.Lock()
+
+# FORWARD_LOOP_V1 — replay the selected chat history oldest-to-newest.
+forward_loop_task = None
+
+
+async def forward_history_loop():
+    """Forward the full source history repeatedly until explicitly stopped."""
+    while config.get("forward_loop_enabled", False):
+        source_id = config.get("forward_source_chat_id")
+        destination_id = config.get("forward_destination_chat_id")
+        if not source_id or not destination_id:
+            logging.warning("فوروارد حلقه‌ای متوقف شد: مبدأ یا مقصد تنظیم نشده است.")
+            config["forward_loop_enabled"] = False
+            save_config()
+            return
+        try:
+            sent_count = 0
+            async for message in client.iter_messages(int(source_id), reverse=True):
+                if not config.get("forward_loop_enabled", False):
+                    break
+                if getattr(message, "id", None) is None:
+                    continue
+                await message.forward(int(destination_id))
+                sent_count += 1
+                try:
+                    delay = float(config.get("forward_delay_seconds", 0.7))
+                except (TypeError, ValueError):
+                    delay = 0.7
+                await asyncio.sleep(max(0.3, min(delay, 5.0)))
+            if config.get("forward_loop_enabled", False):
+                logging.info("چرخه فوروارد تمام شد؛ %s پیام ارسال شد. شروع دوباره از ابتدا.", sent_count)
+                await asyncio.sleep(3)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logging.exception("خطا در فوروارد حلقه‌ای؛ ۱۵ ثانیه بعد دوباره تلاش می‌شود.")
+            await asyncio.sleep(15)
+
+
+def start_forward_history_loop():
+    global forward_loop_task
+    if forward_loop_task is not None and not forward_loop_task.done():
+        return
+    forward_loop_task = _spawn_task(forward_history_loop())
+
+
+def stop_forward_history_loop():
+    global forward_loop_task
+    config["forward_loop_enabled"] = False
+    save_config()
+    if forward_loop_task is not None and not forward_loop_task.done():
+        forward_loop_task.cancel()
+    forward_loop_task = None
+
 
 
 async def get_joined_group_ids():
@@ -1067,6 +1125,41 @@ async def on_message(client, event):
         # تمام فرمان‌ها فقط با پیشوند نقطه اجرا می‌شوند؛ متن عادی هرگز فرمان نیست.
         if is_outgoing and text.startswith(prefix):
             command_text = text[len(prefix):].strip()
+            normalized_command = command_text.replace("‌", " ").strip()
+            if normalized_command == "فوروارد مبدأ":
+                if chat_id is None:
+                    await event.reply("❌ شناسه این گفتگو پیدا نشد.")
+                    return
+                config["forward_source_chat_id"] = str(chat_id)
+                save_config()
+                await event.reply("✅ این گفتگو به‌عنوان مبدأ فوروارد ذخیره شد. مقصد را در گفتگوی موردنظر با .فوروارد روشن تعیین کن.")
+                return
+            if normalized_command == "فوروارد روشن":
+                if not config.get("forward_source_chat_id"):
+                    await event.reply("❌ اول داخل کانال/گفتگوی مبدأ دستور .فوروارد مبدأ را بفرست.")
+                    return
+                if chat_id is None:
+                    await event.reply("❌ شناسه گفتگوی مقصد پیدا نشد.")
+                    return
+                config["forward_destination_chat_id"] = str(chat_id)
+                config["forward_loop_enabled"] = True
+                save_config()
+                start_forward_history_loop()
+                await event.reply("✅ فوروارد حلقه‌ای روشن شد؛ همه پیام‌های مبدأ از قدیمی به جدید ارسال می‌شوند و بعد از پایان، دوباره از ابتدا شروع می‌شود. برای توقف .فوروارد خاموش را بفرست.")
+                return
+            if normalized_command == "فوروارد خاموش":
+                stop_forward_history_loop()
+                await event.reply("⏹ فوروارد حلقه‌ای خاموش شد.")
+                return
+            if normalized_command == "فوروارد وضعیت":
+                enabled = bool(config.get("forward_loop_enabled", False))
+                source = config.get("forward_source_chat_id") or "تنظیم نشده"
+                destination = config.get("forward_destination_chat_id") or "تنظیم نشده"
+                await event.reply(
+                    f"وضعیت فوروارد: {'روشن' if enabled else 'خاموش'}\\n"
+                    f"مبدأ: {source}\\nمقصد: {destination}"
+                )
+                return
             if command_text.replace("‌", " ").strip() in ("پروفایل کپی", "کپی پروفایل"):
                 try:
                     reply_msg, sender_id = await _reply_sender_id(event)
@@ -3168,6 +3261,8 @@ async def main():
             os.replace(ready_tmp, ready_file)
             os.chmod(ready_file, 0o600)
         print("ورود انجام شد؛ منتظر پیام‌ها هستیم.")
+        if config.get("forward_loop_enabled", False):
+            start_forward_history_loop()
         if config.get("scheduled_messages"):
             start_scheduler()
 
