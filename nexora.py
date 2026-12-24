@@ -246,15 +246,40 @@ forward_loop_task = None
 
 
 async def _forward_marked_chat_id(event):
-    """Resolve the event chat and store its marked ID (user, group, or channel)."""
+    """Return SPlusPy's marked chat_id, preserving user/group/channel peer type."""
+    # ChatGetter.chat_id is the canonical marked ID. For incoming private
+    # messages it identifies the other user, unlike the raw message peer.
+    chat_id = getattr(event, "chat_id", None)
+    if chat_id is not None:
+        try:
+            return int(chat_id)
+        except (TypeError, ValueError):
+            pass
+
+    # Fallback to the InputPeer exposed by ChatGetter; this retains peer type.
+    get_input_chat = getattr(event, "get_input_chat", None)
+    if callable(get_input_chat):
+        try:
+            input_chat = await _maybe_await(get_input_chat())
+            if input_chat is not None:
+                return int(await _maybe_await(client.get_peer_id(input_chat)))
+        except Exception:
+            logging.debug("Could not resolve marked ID from event input_chat", exc_info=True)
+
     chat = getattr(event, "chat", None)
     if chat is None:
         get_chat = getattr(event, "get_chat", None)
         if callable(get_chat):
-            chat = await _maybe_await(get_chat())
-    if chat is None:
-        return None
-    return int(await _maybe_await(client.get_peer_id(chat)))
+            try:
+                chat = await _maybe_await(get_chat())
+            except Exception:
+                logging.debug("Could not resolve event chat", exc_info=True)
+    if chat is not None:
+        try:
+            return int(await _maybe_await(client.get_peer_id(chat)))
+        except Exception:
+            logging.debug("Could not resolve marked ID from event chat", exc_info=True)
+    return None
 
 
 async def forward_history_loop():
