@@ -295,7 +295,7 @@ async def _forward_find_dialog(marked_id):
 
 
 async def forward_history_loop():
-    """Forward the full source history repeatedly until explicitly stopped."""
+    """Forward source history in batches of eight until explicitly stopped."""
     while config.get("forward_loop_enabled", False):
         source_id = config.get("forward_source_chat_id")
         destination_id = config.get("forward_destination_chat_id")
@@ -305,12 +305,43 @@ async def forward_history_loop():
             save_config()
             return
         try:
-            # Resolve both peers from Dialog objects. This preserves peer type
-            # and avoids passing marked IDs into methods expecting InputPeer.
+            # Resolve actual dialog peers so private users, groups and channels
+            # keep their correct SPlusPy peer types.
             source_dialog = await _forward_find_dialog(source_id)
             destination_dialog = await _forward_find_dialog(destination_id)
             sent_count = 0
             failed_count = 0
+            batch = []
+
+            async def send_forward_batch(messages):
+                nonlocal sent_count, failed_count
+                if not messages:
+                    return
+                if not config.get("forward_loop_enabled", False):
+                    return
+                try:
+                    forwarded = await client.forward_messages(
+                        destination_dialog.input_entity,
+                        messages,
+                        from_peer=source_dialog.input_entity
+                    )
+                    if not isinstance(forwarded, (list, tuple)):
+                        forwarded = [forwarded]
+                    succeeded = sum(1 for item in forwarded if item is not None)
+                    sent_count += succeeded
+                    failed_count += max(0, len(messages) - succeeded)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    failed_count += len(messages)
+                    logging.exception(
+                        "ارسال دسته %s تایی ناموفق بود؛ شناسه پیام‌ها: %s",
+                        len(messages),
+                        [getattr(item, "id", "?") for item in messages]
+                    )
+                # Small pause between batches to reduce flood/rate-limit errors.
+                await asyncio.sleep(0.15)
+
             async for message in client.iter_messages(source_dialog.entity, reverse=True):
                 if not config.get("forward_loop_enabled", False):
                     break
@@ -318,27 +349,19 @@ async def forward_history_loop():
                     continue
                 if type(message).__name__ in {"MessageService", "MessageEmpty"}:
                     continue
-                try:
-                    await client.forward_messages(
-                        destination_dialog.input_entity,
-                        message,
-                        from_peer=source_dialog.input_entity
-                    )
-                    sent_count += 1
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    failed_count += 1
-                    logging.exception("ارسال پیام %s ناموفق بود؛ پیام بعدی بررسی می‌شود.", getattr(message, "id", "?"))
-                try:
-                    delay = float(config.get("forward_delay_seconds", 0.0))
-                except (TypeError, ValueError):
-                    delay = 0.0
-                await asyncio.sleep(max(0.0, min(delay, 5.0)))
+                batch.append(message)
+                if len(batch) == 8:
+                    await send_forward_batch(batch)
+                    batch = []
+
+            if batch and config.get("forward_loop_enabled", False):
+                await send_forward_batch(batch)
+
             if config.get("forward_loop_enabled", False):
-                logging.info("چرخه فوروارد تمام شد؛ موفق: %s، ناموفق: %s. شروع دوباره از ابتدا.", sent_count, failed_count)
-                # Prevent an immediate tight repeat cycle while keeping the
-                # configured per-message delay unchanged.
+                logging.info(
+                    "چرخه فوروارد تمام شد؛ موفق: %s، ناموفق: %s. شروع دوباره از ابتدا.",
+                    sent_count, failed_count
+                )
                 await asyncio.sleep(5)
         except asyncio.CancelledError:
             raise
@@ -1313,7 +1336,9 @@ async def on_message(client, event):
                 "حذف همه پیوی": ("delete_private", "پیوی‌های کاربران"),
                 "ترک همه کانال": ("leave_channels", "کانال‌های پخشی"),
                 "بلاک کاربران پیوی": ("block_private_users", "کاربران واقعی پیوی"),
-                "آن‌بلاک همه کاربران بلاک‌شده": ("unblock_users", "تمام کاربران موجود در فهرست بلاک"),
+                "آن بلاک همه کاربران": ("unblock_users", "کاربران موجود در فهرست بلاک"),
+                "آن‌بلاک همه کاربران": ("unblock_users", "کاربران موجود در فهرست بلاک"),
+                "آن‌بلاک همه کاربران بلاک‌شده": ("unblock_users", "کاربران موجود در فهرست بلاک"),
             }
             if normalized_command in bulk_commands:
                 if _bulk_operation_task is not None and not _bulk_operation_task.done():
@@ -1398,7 +1423,7 @@ async def on_message(client, event):
                 config["forward_loop_enabled"] = True
                 save_config()
                 start_forward_history_loop()
-                await event.reply("✅ فوروارد حلقه‌ای روشن شد؛ همه پیام‌های مبدأ از قدیمی به جدید ارسال می‌شوند و بعد از پایان، دوباره از ابتدا شروع می‌شود. برای توقف .فوروارد خاموش را بفرست.")
+                await event.reply("✅ فوروارد حلقه‌ای روشن شد؛ پیام‌های مبدأ از قدیمی به جدید، دسته‌های ۸تایی ارسال می‌شوند و پس از پایان دوباره از ابتدا شروع می‌شود. برای توقف .فوروارد خاموش را بفرست.")
                 return
             if normalized_command == "فوروارد خاموش":
                 stop_forward_history_loop()
