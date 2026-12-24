@@ -1116,7 +1116,9 @@ async def _bulk_execute_operation(operation, targets):
                 elif operation == "leave_channels":
                     await client.leave_chat(entity)
                 elif operation == "block_private_users":
-                    await client.block_user(getattr(entity, "id"))
+                    # Pass the resolved User entity; a bare numeric ID may not
+                    # exist in the session entity cache and can fail resolution.
+                    await client.block_user(entity)
                 done += 1
             except asyncio.CancelledError:
                 raise
