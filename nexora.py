@@ -262,8 +262,18 @@ async def forward_history_loop():
                     break
                 if getattr(message, "id", None) is None:
                     continue
-                await message.forward(int(destination_id))
-                sent_count += 1
+                # Service/action messages (joins, title changes, pin notices, etc.)
+                # are not forwardable by SPlusPy; skip them without stopping the cycle.
+                if type(message).__name__ in {"MessageService", "MessageEmpty"}:
+                    logging.debug("پیام غیرقابل‌فوروارد نادیده گرفته شد: %s", type(message).__name__)
+                    continue
+                try:
+                    await message.forward(int(destination_id))
+                    sent_count += 1
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logging.exception("ارسال پیام %s ناموفق بود؛ پیام بعدی بررسی می‌شود.", getattr(message, "id", "?"))
                 try:
                     delay = float(config.get("forward_delay_seconds", 0.7))
                 except (TypeError, ValueError):
