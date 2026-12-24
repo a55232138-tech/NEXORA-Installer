@@ -282,6 +282,18 @@ async def _forward_marked_chat_id(event):
     return None
 
 
+async def _forward_find_dialog(marked_id):
+    """Find an open dialog by its marked SPlusPy dialog ID."""
+    wanted = int(marked_id)
+    async for dialog in client.iter_dialogs():
+        try:
+            if int(getattr(dialog, "id", 0)) == wanted:
+                return dialog
+        except (TypeError, ValueError):
+            continue
+    raise ValueError(f"گفتگوی {wanted} در فهرست گفتگوهای حساب پیدا نشد؛ ابتدا آن را باز کن.")
+
+
 async def forward_history_loop():
     """Forward the full source history repeatedly until explicitly stopped."""
     while config.get("forward_loop_enabled", False):
@@ -293,40 +305,49 @@ async def forward_history_loop():
             save_config()
             return
         try:
-            # Resolve marked IDs to typed entities before reading/forwarding.
-            # Positive raw IDs lose the peer type and may be mistaken for users.
-            source_entity = await client.get_entity(int(source_id))
-            destination_entity = await client.get_input_entity(int(destination_id))
+            # Resolve both peers from Dialog objects. This preserves peer type
+            # and avoids passing marked IDs into methods expecting InputPeer.
+            source_dialog = await _forward_find_dialog(source_id)
+            destination_dialog = await _forward_find_dialog(destination_id)
             sent_count = 0
-            async for message in client.iter_messages(source_entity, reverse=True):
+            failed_count = 0
+            async for message in client.iter_messages(source_dialog.entity, reverse=True):
                 if not config.get("forward_loop_enabled", False):
                     break
                 if getattr(message, "id", None) is None:
                     continue
-                # Service/action messages (joins, title changes, pin notices, etc.)
-                # are not forwardable by SPlusPy; skip them without stopping the cycle.
                 if type(message).__name__ in {"MessageService", "MessageEmpty"}:
-                    logging.debug("پیام غیرقابل‌فوروارد نادیده گرفته شد: %s", type(message).__name__)
                     continue
                 try:
-                    await message.forward(destination_entity)
+                    await client.forward_messages(
+                        destination_dialog.input_entity,
+                        message,
+                        from_peer=source_dialog.input_entity
+                    )
                     sent_count += 1
                 except asyncio.CancelledError:
                     raise
                 except Exception:
+                    failed_count += 1
                     logging.exception("ارسال پیام %s ناموفق بود؛ پیام بعدی بررسی می‌شود.", getattr(message, "id", "?"))
                 try:
                     delay = float(config.get("forward_delay_seconds", 0.0))
                 except (TypeError, ValueError):
                     delay = 0.0
-                await asyncio.sleep(max(0.0, min(delay, 0.0)))
+                await asyncio.sleep(max(0.0, min(delay, 5.0)))
             if config.get("forward_loop_enabled", False):
-                logging.info("چرخه فوروارد تمام شد؛ %s پیام ارسال شد. شروع دوباره از ابتدا.", sent_count)
-                await asyncio.sleep(0)
+                logging.info("چرخه فوروارد تمام شد؛ موفق: %s، ناموفق: %s. شروع دوباره از ابتدا.", sent_count, failed_count)
+                # Prevent an immediate tight repeat cycle while keeping the
+                # configured per-message delay unchanged.
+                await asyncio.sleep(5)
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
             logging.exception("خطا در فوروارد حلقه‌ای؛ ۱۵ ثانیه بعد دوباره تلاش می‌شود.")
+            try:
+                await client.send_message("me", f"❌ خطای فوروارد: {type(exc).__name__}: {exc}")
+            except Exception:
+                pass
             await asyncio.sleep(15)
 
 
@@ -1087,14 +1108,10 @@ async def _bulk_collect_dialogs(operation):
             if is_channel and not bool(getattr(entity, "megagroup", False)):
                 targets.append(entity)
         elif operation == "block_private_users":
-            if not (is_user and not is_bot and not is_me):
-                continue
-            # SPlusPy Dialog exposes the latest message as "message".
-            # Only block private users whose latest dialog message was incoming.
-            latest_message = getattr(dialog, "message", None)
-            if latest_message is None or bool(getattr(latest_message, "out", True)):
-                continue
-            targets.append(entity)
+            # Include every real private-user dialog. Do not filter by the
+            # direction of its latest message: users may have messaged earlier.
+            if is_user and not is_bot and not is_me:
+                targets.append(entity)
     return targets
 
 
@@ -1116,9 +1133,10 @@ async def _bulk_execute_operation(operation, targets):
                 elif operation == "leave_channels":
                     await client.leave_chat(entity)
                 elif operation == "block_private_users":
-                    # Pass the resolved User entity; a bare numeric ID may not
-                    # exist in the session entity cache and can fail resolution.
-                    await client.block_user(entity)
+                    # SPlusPy's block_user wrapper incorrectly passes a list
+                    # to BlockRequest, whose schema expects one InputPeer.
+                    # Invoke the request directly with the resolved user entity.
+                    await client(splus_functions.contacts.BlockRequest(id=entity))
                 done += 1
             except asyncio.CancelledError:
                 raise
