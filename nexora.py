@@ -1089,9 +1089,10 @@ async def _bulk_collect_dialogs(operation):
         elif operation == "block_private_users":
             if not (is_user and not is_bot and not is_me):
                 continue
-            # Only block people whose latest dialog message was incoming.
-            top_message = getattr(dialog, "top_message", None)
-            if top_message is None or bool(getattr(top_message, "out", True)):
+            # SPlusPy Dialog exposes the latest message as "message".
+            # Only block private users whose latest dialog message was incoming.
+            latest_message = getattr(dialog, "message", None)
+            if latest_message is None or bool(getattr(latest_message, "out", True)):
                 continue
             targets.append(entity)
     return targets
