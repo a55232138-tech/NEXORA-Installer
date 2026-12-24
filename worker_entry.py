@@ -6,7 +6,7 @@ BASE = Path(__file__).resolve().parent
 SESSION = BASE / "nexora_session"
 READY_FILE = BASE / "worker_ready.json"
 
-if not Path(str(SESSION) + ".spluspy").is_file():
+if not Path(str(SESSION) + ".session").is_file():
     raise SystemExit("SESSION_MISSING")
 
 # V16 checks authorization and creates worker_ready.json only in worker mode.
