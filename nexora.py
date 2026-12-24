@@ -149,7 +149,7 @@ DEFAULT_CONFIG = {
     "forward_source_chat_id": "",
     "forward_destination_chat_id": "",
     "forward_loop_enabled": False,
-    "forward_delay_seconds": 0.7,
+    "forward_delay_seconds": 0.0,
 }
 
 logging.basicConfig(
@@ -291,13 +291,13 @@ async def forward_history_loop():
                 except Exception:
                     logging.exception("ارسال پیام %s ناموفق بود؛ پیام بعدی بررسی می‌شود.", getattr(message, "id", "?"))
                 try:
-                    delay = float(config.get("forward_delay_seconds", 0.7))
+                    delay = float(config.get("forward_delay_seconds", 0.0))
                 except (TypeError, ValueError):
-                    delay = 0.7
-                await asyncio.sleep(max(0.3, min(delay, 5.0)))
+                    delay = 0.0
+                await asyncio.sleep(max(0.0, min(delay, 0.0)))
             if config.get("forward_loop_enabled", False):
                 logging.info("چرخه فوروارد تمام شد؛ %s پیام ارسال شد. شروع دوباره از ابتدا.", sent_count)
-                await asyncio.sleep(3)
+                await asyncio.sleep(0)
         except asyncio.CancelledError:
             raise
         except Exception:
