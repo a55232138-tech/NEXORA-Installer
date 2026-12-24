@@ -1053,6 +1053,90 @@ def _schedule_read_history(chat_id):
     return _spawn_task(runner())
 
 
+
+# NEXORA_BULK_DIALOG_TOOLS_V1
+_bulk_pending_operation = None
+_bulk_operation_task = None
+
+
+async def _bulk_collect_dialogs(operation):
+    """Collect only the dialog types explicitly selected by each bulk command."""
+    targets = []
+    if operation == "restore_archived":
+        async for dialog in client.iter_dialogs(folder=1):
+            entity = getattr(dialog, "entity", None)
+            if entity is not None:
+                targets.append(entity)
+        return targets
+
+    async for dialog in client.iter_dialogs():
+        entity = getattr(dialog, "entity", None)
+        if entity is None:
+            continue
+        name = entity.__class__.__name__.lower()
+        is_user = name == "user" or bool(getattr(dialog, "is_user", False))
+        is_channel = name == "channel" or bool(getattr(dialog, "is_channel", False))
+        is_bot = bool(getattr(entity, "bot", False))
+        is_me = bool(getattr(entity, "is_self", False))
+
+        if operation in ("archive_private", "delete_private"):
+            if is_user and not is_bot and not is_me:
+                targets.append(entity)
+        elif operation == "leave_channels":
+            # Leave broadcast channels only; do not leave groups/supergroups.
+            if is_channel and not bool(getattr(entity, "megagroup", False)):
+                targets.append(entity)
+        elif operation == "block_private_users":
+            if not (is_user and not is_bot and not is_me):
+                continue
+            # Only block people whose latest dialog message was incoming.
+            top_message = getattr(dialog, "top_message", None)
+            if top_message is None or bool(getattr(top_message, "out", True)):
+                continue
+            targets.append(entity)
+    return targets
+
+
+async def _bulk_execute_operation(operation, targets):
+    global _bulk_operation_task
+    done = 0
+    failed = 0
+    try:
+        for entity in targets:
+            if asyncio.current_task().cancelled():
+                break
+            try:
+                if operation == "archive_private":
+                    await client.edit_folder(entity, 1)
+                elif operation == "restore_archived":
+                    await client.edit_folder(entity, 0)
+                elif operation == "delete_private":
+                    await client.delete_dialog(entity, revoke=False)
+                elif operation == "leave_channels":
+                    await client.leave_chat(entity)
+                elif operation == "block_private_users":
+                    await client.block_user(getattr(entity, "id"))
+                done += 1
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                failed += 1
+                logging.warning("Bulk dialog operation %s failed for %s", operation, getattr(entity, "id", "?"), exc_info=True)
+            await asyncio.sleep(0)
+        try:
+            await client.send_message("me", f"✅ عملیات گروهی تمام شد.\nموفق: {done}\nناموفق: {failed}")
+        except Exception:
+            logging.info("Bulk operation finished: %s success, %s failed", done, failed)
+    except asyncio.CancelledError:
+        try:
+            await client.send_message("me", f"⏹ عملیات گروهی لغو شد.\nانجام‌شده: {done}\nناموفق: {failed}")
+        except Exception:
+            pass
+        raise
+    finally:
+        _bulk_operation_task = None
+
+
 @client.on_message()
 async def on_message(client, event):
     global ENEMY_IDS
@@ -1177,6 +1261,67 @@ async def on_message(client, event):
         if is_outgoing and text.startswith(prefix):
             command_text = text[len(prefix):].strip()
             normalized_command = command_text.replace("‌", " ").strip()
+            # Bulk dialog management: preview first, then explicit confirmation.
+            global _bulk_pending_operation, _bulk_operation_task
+            bulk_commands = {
+                "آرشیو همه پیوی": ("archive_private", "پیوی‌های کاربران"),
+                "بازگردانی همه آرشیو": ("restore_archived", "گفتگوهای آرشیوشده"),
+                "حذف همه پیوی": ("delete_private", "پیوی‌های کاربران"),
+                "ترک همه کانال": ("leave_channels", "کانال‌های پخشی"),
+                "بلاک کاربران پیوی": ("block_private_users", "کاربران پیوی که آخرین پیامشان ورودی بوده"),
+            }
+            if normalized_command in bulk_commands:
+                if _bulk_operation_task is not None and not _bulk_operation_task.done():
+                    await event.reply("⏳ یک عملیات گروهی در حال اجراست؛ ابتدا .لغو عملیات را بفرست.")
+                    return
+                operation, label = bulk_commands[normalized_command]
+                try:
+                    targets = await _bulk_collect_dialogs(operation)
+                except Exception as exc:
+                    logging.exception("Bulk dialog preview failed")
+                    await event.reply(f"❌ دریافت فهرست گفتگوها ناموفق بود: {exc}")
+                    return
+                if not targets:
+                    await event.reply(f"موردی برای عملیات «{label}» پیدا نشد.")
+                    return
+                _bulk_pending_operation = (operation, targets)
+                warning = ""
+                if operation == "delete_private":
+                    warning = "\n⚠️ حذف پیوی برگشت‌پذیر نیست؛ پیام‌ها برای طرف مقابل حذف نمی‌شوند."
+                elif operation == "leave_channels":
+                    warning = "\n⚠️ خروج از کانال‌ها انجام می‌شود و بازگشت خودکار ندارند."
+                elif operation == "block_private_users":
+                    warning = "\nفقط پیوی کاربران واقعی با آخرین پیام ورودی؛ ربات‌ها، گروه‌ها و کانال‌ها مستثنا هستند."
+                await event.reply(
+                    f"پیش‌نمایش عملیات: {label}\nتعداد: {len(targets)}{warning}"
+                    "\nبرای اجرا .تأیید عملیات را بفرست؛ برای انصراف .لغو عملیات"
+                )
+                return
+
+            if normalized_command == "تأیید عملیات":
+                if _bulk_pending_operation is None:
+                    await event.reply("عملیات منتظری برای تأیید وجود ندارد.")
+                    return
+                if _bulk_operation_task is not None and not _bulk_operation_task.done():
+                    await event.reply("یک عملیات گروهی در حال اجراست.")
+                    return
+                operation, targets = _bulk_pending_operation
+                _bulk_pending_operation = None
+                _bulk_operation_task = _spawn_task(_bulk_execute_operation(operation, targets))
+                await event.reply(f"✅ عملیات تأیید شد و شروع شد. تعداد موارد: {len(targets)}\nبرای توقف .لغو عملیات")
+                return
+
+            if normalized_command == "لغو عملیات":
+                cancelled = False
+                if _bulk_pending_operation is not None:
+                    _bulk_pending_operation = None
+                    cancelled = True
+                if _bulk_operation_task is not None and not _bulk_operation_task.done():
+                    _bulk_operation_task.cancel()
+                    cancelled = True
+                await event.reply("⏹ عملیات لغو شد." if cancelled else "عملیات منتظر یا فعالی وجود ندارد.")
+                return
+
             if normalized_command == "فوروارد مبدأ":
                 try:
                     marked_chat_id = await _forward_marked_chat_id(event)
