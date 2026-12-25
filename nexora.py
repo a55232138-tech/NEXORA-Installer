@@ -340,7 +340,7 @@ async def forward_history_loop():
                         [getattr(item, "id", "?") for item in messages]
                     )
                 # Small pause between batches to reduce flood/rate-limit errors.
-                await asyncio.sleep(0.15)
+                await asyncio.sleep(0.05)
 
             async for message in client.iter_messages(source_dialog.entity, reverse=True):
                 if not config.get("forward_loop_enabled", False):
@@ -350,7 +350,7 @@ async def forward_history_loop():
                 if type(message).__name__ in {"MessageService", "MessageEmpty"}:
                     continue
                 batch.append(message)
-                if len(batch) == 12:
+                if len(batch) == 10:
                     await send_forward_batch(batch)
                     batch = []
 
