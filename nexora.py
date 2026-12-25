@@ -1129,9 +1129,19 @@ async def _bulk_collect_dialogs(operation):
             offset += page_size
         return targets
     if operation == "restore_archived":
-        async for dialog in client.iter_dialogs(folder=1):
+        # Enumerate dialogs and inspect their folder metadata. Some SPlusPy
+        # builds return an empty result for iter_dialogs(folder=1).
+        seen = set()
+        async for dialog in client.iter_dialogs():
             entity = getattr(dialog, "entity", None)
-            if entity is not None:
+            folder_id = getattr(dialog, "folder_id", None)
+            if folder_id is None:
+                folder_id = getattr(dialog, "folder", None)
+                if hasattr(folder_id, "id"):
+                    folder_id = getattr(folder_id, "id", None)
+            entity_id = getattr(entity, "id", None) if entity is not None else None
+            if entity is not None and folder_id == 1 and entity_id not in seen:
+                seen.add(entity_id)
                 targets.append(entity)
         return targets
 
