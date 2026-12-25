@@ -362,7 +362,7 @@ async def forward_history_loop():
                     "چرخه فوروارد تمام شد؛ موفق: %s، ناموفق: %s. شروع دوباره از ابتدا.",
                     sent_count, failed_count
                 )
-                await asyncio.sleep(5)
+                # چرخه بعدی بلافاصله پس از پایان چرخه قبلی آغاز می‌شود.
         except asyncio.CancelledError:
             raise
         except Exception as exc:
