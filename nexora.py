@@ -295,7 +295,7 @@ async def _forward_find_dialog(marked_id):
 
 
 async def forward_history_loop():
-    """Forward source history in batches of eight until explicitly stopped."""
+    """Forward source history in batches of twelve until explicitly stopped."""
     while config.get("forward_loop_enabled", False):
         source_id = config.get("forward_source_chat_id")
         destination_id = config.get("forward_destination_chat_id")
@@ -350,7 +350,7 @@ async def forward_history_loop():
                 if type(message).__name__ in {"MessageService", "MessageEmpty"}:
                     continue
                 batch.append(message)
-                if len(batch) == 8:
+                if len(batch) == 12:
                     await send_forward_batch(batch)
                     batch = []
 
