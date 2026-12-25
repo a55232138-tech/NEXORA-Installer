@@ -295,7 +295,7 @@ async def _forward_find_dialog(marked_id):
 
 
 async def forward_history_loop():
-    """Forward source history in batches of twelve until explicitly stopped."""
+    """Forward source history in batches of ten until explicitly stopped."""
     while config.get("forward_loop_enabled", False):
         source_id = config.get("forward_source_chat_id")
         destination_id = config.get("forward_destination_chat_id")
@@ -313,7 +313,7 @@ async def forward_history_loop():
             failed_count = 0
             batch = []
 
-            async def send_forward_batch(messages):
+            async def send_forward_batch(messages, pause_after=True):
                 nonlocal sent_count, failed_count
                 if not messages:
                     return
@@ -339,8 +339,9 @@ async def forward_history_loop():
                         len(messages),
                         [getattr(item, "id", "?") for item in messages]
                     )
-                # Small pause between batches to reduce flood/rate-limit errors.
-                await asyncio.sleep(0.05)
+                # Keep the small safety pause only when another batch follows.
+                if pause_after:
+                    await asyncio.sleep(0.05)
 
             async for message in client.iter_messages(source_dialog.entity, reverse=True):
                 if not config.get("forward_loop_enabled", False):
@@ -350,12 +351,12 @@ async def forward_history_loop():
                 if type(message).__name__ in {"MessageService", "MessageEmpty"}:
                     continue
                 batch.append(message)
-                if len(batch) == 10:
-                    await send_forward_batch(batch)
-                    batch = []
+                if len(batch) > 10:
+                    await send_forward_batch(batch[:10], pause_after=True)
+                    batch = batch[10:]
 
             if batch and config.get("forward_loop_enabled", False):
-                await send_forward_batch(batch)
+                await send_forward_batch(batch, pause_after=False)
 
             if config.get("forward_loop_enabled", False):
                 logging.info(
