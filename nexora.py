@@ -813,9 +813,10 @@ PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 
 【 دعوت مستقیم از پیوی‌ها بدون ذخیره مخاطب 】
 .فهرست پیوی‌ها        نمایش فهرست زنده پیوی‌ها با شماره، بدون ذخیره
-.دعوت پیوی‌ها 1,2      انتخاب از همان فهرست زنده و پیش‌نمایش دعوت به همین گروه/کانال
-فهرست فقط همان لحظه در حافظه اجرا ساخته می‌شود و در تنظیمات یا دفترچه مخاطبین ذخیره نمی‌شود؛ حداکثر ۱۰ نفر در هر مرحله.
-نکته: دعوت فقط برای شناسه‌های انتخاب‌شده انجام می‌شود؛ حداکثر ۱۰ نفر در هر مرحله.
+.دعوت پیوی‌ها 1-100   انتخاب بازه از فهرست زنده و پیش‌نمایش دعوت به همین گروه/کانال
+.دعوت پیوی‌ها 1,3,8    انتخاب چند شماره جداگانه
+فهرست فقط همان لحظه در حافظه اجرا ساخته می‌شود و در تنظیمات یا دفترچه مخاطبین ذخیره نمی‌شود.
+پس از تأیید، دعوت‌ها خودکار در دسته‌های ۲۰تایی با مکث ۵ ثانیه‌ای بین دسته‌ها انجام می‌شوند؛ حداکثر ۱۰۰۰ انتخاب در هر فرمان.
 
 【 مدیریت گفتگوها و عملیات گروهی 】
 .آرشیو                 آرشیو همین گفتگو
@@ -1199,7 +1200,7 @@ async def _bulk_execute_operation(operation, targets):
     done = 0
     failed = 0
     try:
-        for entity in targets:
+        for item_number, entity in enumerate(targets, 1):
             if asyncio.current_task().cancelled():
                 break
             try:
@@ -1254,7 +1255,12 @@ async def _bulk_execute_operation(operation, targets):
             except Exception:
                 failed += 1
                 logging.warning("Bulk dialog operation %s failed for %s", operation, getattr(entity, "id", "?"), exc_info=True)
-            await asyncio.sleep(2 if operation == "invite_selected_users" else 0)
+            if operation == "invite_selected_users" and item_number < len(targets):
+                # Process invitations in groups of 20, with a pause between groups.
+                if item_number % 20 == 0:
+                    await asyncio.sleep(5)
+                else:
+                    await asyncio.sleep(2)
         try:
             await client.send_message("me", f"✅ عملیات گروهی تمام شد.\nموفق: {done}\nناموفق: {failed}")
         except Exception:
@@ -1429,15 +1435,30 @@ async def on_message(client, event):
                     await event.reply("شناسه مقصد پیدا نشد؛ دستور را داخل گروه یا کانال مقصد بفرست.")
                     return
                 try:
-                    indexes = sorted(set(int(value.strip()) for value in raw_indexes.split(",") if value.strip()))
+                    index_set = set()
+                    for token in raw_indexes.split(","):
+                        token = token.strip()
+                        if not token:
+                            continue
+                        if "-" in token:
+                            start_text, end_text = token.split("-", 1)
+                            start_index, end_index = int(start_text.strip()), int(end_text.strip())
+                            if start_index < 1 or end_index < start_index:
+                                raise ValueError("بازه شماره‌ها نامعتبر است.")
+                            if end_index - start_index > 999:
+                                raise ValueError("در هر فرمان حداکثر ۱۰۰۰ شماره قابل انتخاب است.")
+                            index_set.update(range(start_index, end_index + 1))
+                        else:
+                            index_set.add(int(token))
+                    indexes = sorted(index_set)
                 except ValueError:
-                    await event.reply("فرمت شماره‌ها درست نیست. نمونه: .دعوت پیوی‌ها 1,2,3")
+                    await event.reply("فرمت شماره‌ها درست نیست. نمونه: .دعوت پیوی‌ها 1-100 یا .دعوت پیوی‌ها 1,3,8")
                     return
                 if not indexes or any(index < 1 for index in indexes):
                     await event.reply("شماره‌های انتخابی باید عدد مثبت باشند.")
                     return
-                if len(indexes) > 10:
-                    await event.reply("در هر مرحله حداکثر ۱۰ نفر را انتخاب کن.")
+                if len(indexes) > 1000:
+                    await event.reply("در هر فرمان حداکثر ۱۰۰۰ نفر قابل انتخاب است.")
                     return
                 try:
                     target_entity = await client.get_entity(int(chat_id))
