@@ -811,12 +811,12 @@ PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 .بازی سکه             شیر یا خط
 .توقف همگانی          لغو همه کارهای پس‌زمینه
 
-【 دعوت مستقیم از پیوی‌ها بدون ذخیره مخاطب 】
-.فهرست پیوی‌ها        نمایش فهرست زنده پیوی‌ها با شماره، بدون ذخیره
-.دعوت پیوی‌ها 1-100   انتخاب بازه از فهرست زنده و پیش‌نمایش دعوت به همین گروه/کانال
-.دعوت پیوی‌ها 1,3,8    انتخاب چند شماره جداگانه
-فهرست فقط همان لحظه در حافظه اجرا ساخته می‌شود و در تنظیمات یا دفترچه مخاطبین ذخیره نمی‌شود.
-پس از تأیید، دعوت‌ها خودکار در دسته‌های ۲۰تایی با مکث ۵ ثانیه‌ای بین دسته‌ها انجام می‌شوند؛ حداکثر ۱۰۰ انتخاب در هر فرمان.
+【 دعوت از فهرست پیوی‌ها 】
+.فهرست پیوی‌ها          نمایش فهرست موقت
+.دعوت پیوی‌ها 1-20      انتخاب شماره‌ها
+.انجام عملیات           تأیید دعوت
+.لغو عملیات             لغو درخواست
+فهرست در حافظه موقت است و مخاطبی ذخیره نمی‌شود؛ حداکثر ۱۰۰ انتخاب در هر درخواست.
 
 【 مدیریت گفتگوها و عملیات گروهی 】
 .آرشیو                 آرشیو همین گفتگو
@@ -1398,10 +1398,10 @@ async def on_message(client, event):
         # تمام فرمان‌ها فقط با پیشوند نقطه اجرا می‌شوند؛ متن عادی هرگز فرمان نیست.
         if is_outgoing and text.startswith(prefix):
             command_text = text[len(prefix):].strip()
-            normalized_command = command_text.replace("‌", " ").strip()
+            normalized_command = " ".join(command_text.replace("\u200c", " ").replace("\u200d", " ").replace("\u00a0", " ").split())
             # Build the private-dialog index in memory only; never persist contacts.
             global _bulk_pending_operation, _bulk_operation_task
-            if normalized_command == "فهرست پیوی‌ها":
+            if normalized_command == "فهرست پیوی ها":
                 private_users = []
                 seen_private = set()
                 async for dialog in client.iter_dialogs():
@@ -1429,8 +1429,8 @@ async def on_message(client, event):
                 lines.append("برای دعوت، داخل گروه/کانال مقصد بفرست: .دعوت پیوی‌ها 1,2")
                 await event.reply("\n".join(lines))
                 return
-            if normalized_command.startswith("دعوت پیوی‌ها "):
-                raw_indexes = normalized_command[len("دعوت پیوی‌ها "):].strip()
+            if normalized_command.startswith("دعوت پیوی ها "):
+                raw_indexes = normalized_command[len("دعوت پیوی ها "):].strip()
                 if chat_id is None:
                     await event.reply("شناسه مقصد پیدا نشد؛ دستور را داخل گروه یا کانال مقصد بفرست.")
                     return
