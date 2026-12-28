@@ -125,6 +125,7 @@ DEFAULT_CONFIG = {
     "offline_text": "الان در دسترس نیستم؛ بعداً جواب می‌دم.",
     "reply_once_per_chat": True,
     "blocked_users": [],
+    "bulk_blocked_users": [],
     "nicknames": {},
     "scheduled_messages": [],
     "format_mode": "off",
@@ -737,7 +738,7 @@ async def _edit_with_format(message_obj, original_text, modes):
 # ریشه‌های فرمان؛ متن عادی کاربر هیچ‌وقت فرمان تلقی نمی‌شود.
 _COMMAND_ROOTS = {
     "پنل", "پینگ", "ساعت", "وضعیت", "حالت", "دستیار", "پاسخ", "پیشوند",
-    "مسدود", "رفع", "مسدودها", "ساعت‌اسم", "ساعت-اسم", "ساعت پیام", "اسم", "بیو", "سین",
+    "مسدود", "رفع", "مسدودها", "آرشیو", "بازگردانی", "آرشیوها", "ساعت‌اسم", "ساعت-اسم", "ساعت پیام", "اسم", "بیو", "سین",
     "اطلاعات", "مدیا", "آپتایم", "آیدی", "بنر", "سیو", "اسپم", "توقف", "تایپ", "فحش", "عشق", "تنظیم", "حذف", "پاکسازی",
     "لقب", "زمانبندی", "زمان‌بندی", "ویرایش", "کپی", "همگانی", "ارسال", "قالب", "پروفایل",
     "اکشن", "ری", "ری‌اکشن", "ریاکشن", "ساخت", "دشمن", "آهنگ", "ویدیو", "حالت", "قالب", "بولد", "تک‌فاصله", "نقل‌قول", "بازی", "ذخیره",
@@ -770,6 +771,9 @@ PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 .مسدود شناسه          مسدودکردن کاربر
 .رفع شناسه            رفع مسدودی کاربر
 .مسدودها               نمایش فهرست مسدودها
+.آرشیو                 آرشیو همین گفتگو
+.بازگردانی آرشیو       بازگردانی همین گفتگو
+.آرشیوها                نمایش گفتگوهای آرشیوشده
 .اطلاعات               اطلاعات کاربر با ریپلای
 
 【 حالت آفلاین 】
@@ -1108,25 +1112,26 @@ async def _bulk_collect_dialogs(operation):
     """Collect only the dialog types explicitly selected by each bulk command."""
     targets = []
     if operation == "unblock_users":
-        # Read the account's actual blocked-user list, including pagination.
-        offset = 0
+        # Only unblock accounts blocked by this NEXORA bulk-block command.
+        # Manually/previously blocked users are deliberately excluded.
+        tracked = config.get("bulk_blocked_users", [])
+        if not isinstance(tracked, list):
+            tracked = []
         seen = set()
-        while True:
-            result = await client(splus_functions.contacts.GetBlockedRequest(
-                offset=offset, limit=100
-            ))
-            users = list(getattr(result, "users", None) or [])
-            blocked = list(getattr(result, "blocked", None) or [])
-            for user in users:
-                user_id = getattr(user, "id", None)
-                if user_id is not None and user_id not in seen:
-                    seen.add(user_id)
-                    targets.append(user)
-            count = getattr(result, "count", None)
-            page_size = len(blocked) if blocked else len(users)
-            if not page_size or (count is not None and offset + page_size >= count):
-                break
-            offset += page_size
+        for raw_id in tracked:
+            user_id = str(raw_id).strip()
+            if not user_id or user_id in seen:
+                continue
+            seen.add(user_id)
+            try:
+                targets.append(await client.get_entity(int(user_id)))
+            except (TypeError, ValueError):
+                try:
+                    targets.append(await client.get_entity(user_id))
+                except Exception:
+                    logging.warning("Tracked blocked user %s could not be resolved", user_id)
+            except Exception:
+                logging.warning("Tracked blocked user %s could not be resolved", user_id)
         return targets
     if operation == "restore_archived":
         # Enumerate dialogs and inspect their folder metadata. Some SPlusPy
@@ -1191,9 +1196,19 @@ async def _bulk_execute_operation(operation, targets):
                     # SPlusPy's block_user wrapper incorrectly passes a list
                     # to BlockRequest, whose schema expects one InputPeer.
                     await client(splus_functions.contacts.BlockRequest(id=entity))
+                    tracked = config.setdefault("bulk_blocked_users", [])
+                    user_id = str(getattr(entity, "id", ""))
+                    if user_id and user_id not in tracked:
+                        tracked.append(user_id)
+                        save_config()
                 elif operation == "unblock_users":
                     # The library wrapper has the same list-vs-single-peer bug.
                     await client(splus_functions.contacts.UnblockRequest(id=entity))
+                    tracked = config.setdefault("bulk_blocked_users", [])
+                    user_id = str(getattr(entity, "id", ""))
+                    if user_id in tracked:
+                        tracked.remove(user_id)
+                        save_config()
                 done += 1
             except asyncio.CancelledError:
                 raise
@@ -1374,7 +1389,7 @@ async def on_message(client, event):
                 elif operation == "block_private_users":
                     warning = "\nفقط کاربران واقعی پیوی؛ ربات‌ها، گروه‌ها و کانال‌ها مستثنا هستند."
                 elif operation == "unblock_users":
-                    warning = "\nفقط کاربران موجود در فهرست بلاک سروش؛ گروه‌ها و کانال‌ها دست‌نخورده می‌مانند."
+                    warning = "\nفقط کاربرانی که با دستور «بلاک کاربران پیوی» همین نسخه بلاک شده‌اند آزاد می‌شوند؛ بلاک‌های قبلی و دستی حفظ می‌شوند."
                 await event.reply(
                     f"پیش‌نمایش عملیات: {label}\nتعداد: {len(targets)}{warning}"
                     "\nبرای اجرا .انجام عملیات را بفرست؛ برای انصراف .لغو عملیات"
@@ -1403,6 +1418,53 @@ async def on_message(client, event):
                     _bulk_operation_task.cancel()
                     cancelled = True
                 await event.reply("⏹ عملیات لغو شد." if cancelled else "عملیات منتظر یا فعالی وجود ندارد.")
+                return
+
+            if normalized_command in ("آرشیو", "بازگردانی آرشیو"):
+                if chat_id is None:
+                    await event.reply("شناسه این گفتگو پیدا نشد.")
+                    return
+                try:
+                    folder_id = 1 if normalized_command == "آرشیو" else 0
+                    await client.edit_folder(int(chat_id), folder_id)
+                    await event.reply(
+                        "📁 این گفتگو به آرشیو منتقل شد."
+                        if folder_id == 1 else "↩️ این گفتگو از آرشیو خارج شد."
+                    )
+                except Exception as exc:
+                    logging.exception("Single dialog archive operation failed")
+                    await event.reply(f"❌ تغییر وضعیت آرشیو ناموفق بود: {exc}")
+                return
+
+            if normalized_command == "آرشیوها":
+                archived = []
+                seen = set()
+                async for dialog in client.iter_dialogs():
+                    entity = getattr(dialog, "entity", None)
+                    folder_id = getattr(dialog, "folder_id", None)
+                    if folder_id is None:
+                        folder_id = getattr(dialog, "folder", None)
+                        if hasattr(folder_id, "id"):
+                            folder_id = getattr(folder_id, "id", None)
+                    entity_id = getattr(entity, "id", None) if entity is not None else None
+                    if entity is None or folder_id != 1 or entity_id in seen:
+                        continue
+                    seen.add(entity_id)
+                    title = (
+                        getattr(entity, "title", None)
+                        or getattr(entity, "first_name", None)
+                        or getattr(entity, "username", None)
+                        or str(entity_id)
+                    )
+                    archived.append((entity_id, str(title)))
+                if not archived:
+                    await event.reply("📁 گفتگوی آرشیوشده‌ای پیدا نشد.")
+                else:
+                    lines = ["📁 فهرست گفتگوهای آرشیوشده:"]
+                    lines.extend(f"• {title} — {entity_id}" for entity_id, title in archived[:100])
+                    if len(archived) > 100:
+                        lines.append(f"… و {len(archived) - 100} گفتگوی دیگر")
+                    await event.reply("\n".join(lines))
                 return
 
             if normalized_command == "فوروارد مبدأ":
