@@ -740,7 +740,7 @@ _COMMAND_ROOTS = {
     "پنل", "پینگ", "ساعت", "وضعیت", "حالت", "دستیار", "پاسخ", "پیشوند",
     "مسدود", "رفع", "مسدودها", "آرشیو", "بازگردانی", "آرشیوها", "انجام", "لغو", "ساعت‌اسم", "ساعت-اسم", "ساعت پیام", "اسم", "بیو", "سین",
     "اطلاعات", "مدیا", "آپتایم", "آیدی", "بنر", "سیو", "اسپم", "توقف", "تایپ", "فحش", "عشق", "تنظیم", "حذف", "پاکسازی",
-    "لقب", "زمانبندی", "زمان‌بندی", "ویرایش", "کپی", "همگانی", "ارسال", "قالب", "پروفایل",
+    "لقب", "زمانبندی", "زمان‌بندی", "ویرایش", "کپی", "همگانی", "ارسال", "قالب", "پروفایل", "مخاطبین", "دعوت",
     "اکشن", "ری", "ری‌اکشن", "ریاکشن", "ساخت", "دشمن", "آهنگ", "ویدیو", "حالت", "قالب", "بولد", "تک‌فاصله", "نقل‌قول", "بازی", "ذخیره",
 }
 
@@ -810,6 +810,13 @@ PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 .بازی تاس             انداختن تاس
 .بازی سکه             شیر یا خط
 .توقف همگانی          لغو همه کارهای پس‌زمینه
+
+【 مدیریت مخاطبین پیوی و دعوت 】
+.ذخیره مخاطبین پیوی    ذخیره محلی فهرست پیوی‌های واقعی
+.مخاطبین پیوی          نمایش فهرست ذخیره‌شده با شماره
+.پاکسازی مخاطبین پیوی  پاک‌کردن فهرست ذخیره‌شده
+.دعوت پیوی‌ها 1,2      پیش‌نمایش دعوت افراد انتخاب‌شده به همین گروه/کانال
+نکته: دعوت فقط برای شناسه‌های انتخاب‌شده انجام می‌شود؛ حداکثر ۱۰ نفر در هر مرحله.
 
 【 مدیریت گفتگوها و عملیات گروهی 】
 .آرشیو                 آرشیو همین گفتگو
@@ -1222,13 +1229,33 @@ async def _bulk_execute_operation(operation, targets):
                     if user_id in tracked:
                         tracked.remove(user_id)
                         save_config()
+                elif operation == "invite_selected_users":
+                    target_entity, record = entity
+                    input_user = splus_types.InputUser(
+                        user_id=int(record["id"]),
+                        access_hash=int(record["access_hash"]),
+                    )
+                    target_kind = target_entity.__class__.__name__.lower()
+                    if target_kind == "channel":
+                        await client(splus_functions.channels.InviteToChannelRequest(
+                            channel=target_entity,
+                            users=[input_user],
+                        ))
+                    elif target_kind == "chat":
+                        await client(splus_functions.messages.AddChatUserRequest(
+                            chat_id=int(getattr(target_entity, "id")),
+                            user_id=input_user,
+                            fwd_limit=0,
+                        ))
+                    else:
+                        raise ValueError("نوع مقصد پشتیبانی نمی‌شود؛ مقصد باید گروه یا کانال باشد.")
                 done += 1
             except asyncio.CancelledError:
                 raise
             except Exception:
                 failed += 1
                 logging.warning("Bulk dialog operation %s failed for %s", operation, getattr(entity, "id", "?"), exc_info=True)
-            await asyncio.sleep(0)
+            await asyncio.sleep(2 if operation == "invite_selected_users" else 0)
         try:
             await client.send_message("me", f"✅ عملیات گروهی تمام شد.\nموفق: {done}\nناموفق: {failed}")
         except Exception:
@@ -1367,8 +1394,112 @@ async def on_message(client, event):
         if is_outgoing and text.startswith(prefix):
             command_text = text[len(prefix):].strip()
             normalized_command = command_text.replace("‌", " ").strip()
-            # Bulk dialog management: preview first, then explicit confirmation.
+            # Private-dialog contacts are cached locally; invitations are explicit selections.
             global _bulk_pending_operation, _bulk_operation_task
+            if normalized_command == "ذخیره مخاطبین پیوی":
+                records = []
+                seen_private = set()
+                async for dialog in client.iter_dialogs():
+                    entity = getattr(dialog, "entity", None)
+                    if entity is None:
+                        continue
+                    entity_kind = entity.__class__.__name__.lower()
+                    is_user_dialog = entity_kind == "user" or bool(getattr(dialog, "is_user", False))
+                    if not is_user_dialog or getattr(entity, "bot", False) or getattr(entity, "is_self", False):
+                        continue
+                    user_id = getattr(entity, "id", None)
+                    if user_id is None or str(user_id) in seen_private:
+                        continue
+                    seen_private.add(str(user_id))
+                    first_name = getattr(entity, "first_name", "") or ""
+                    last_name = getattr(entity, "last_name", "") or ""
+                    records.append({
+                        "id": str(user_id),
+                        "access_hash": str(getattr(entity, "access_hash", "") or ""),
+                        "name": (first_name + " " + last_name).strip() or getattr(entity, "username", None) or str(user_id),
+                        "username": getattr(entity, "username", None) or "",
+                    })
+                config["private_contact_cache"] = records
+                save_config()
+                inviteable = sum(1 for item in records if item.get("access_hash"))
+                await event.reply(
+                    f"✅ فهرست پیوی‌ها در حافظه محلی NEXORA ذخیره شد.\n"
+                    f"کل پیوی‌های واقعی: {len(records)}\n"
+                    f"دارای اطلاعات لازم برای دعوت: {inviteable}\n"
+                    "برای دیدن فهرست: .مخاطبین پیوی"
+                )
+                return
+            if normalized_command == "مخاطبین پیوی":
+                records = config.get("private_contact_cache", [])
+                if not records:
+                    await event.reply("فهرست خالی است؛ ابتدا .ذخیره مخاطبین پیوی را اجرا کن.")
+                    return
+                lines = ["📇 فهرست پیوی‌های ذخیره‌شده (شماره — نام — شناسه):"]
+                for index, item in enumerate(records[:100], 1):
+                    lines.append(f"{index}. {item.get('name', 'بدون نام')} — {item.get('id', '?')}")
+                if len(records) > 100:
+                    lines.append(f"… و {len(records) - 100} مورد دیگر")
+                await event.reply("\n".join(lines))
+                return
+            if normalized_command == "پاکسازی مخاطبین پیوی":
+                config["private_contact_cache"] = []
+                save_config()
+                await event.reply("🗑 فهرست محلی پیوی‌ها پاک شد.")
+                return
+            if normalized_command.startswith("دعوت پیوی‌ها "):
+                raw_indexes = normalized_command[len("دعوت پیوی‌ها "):].strip()
+                if chat_id is None:
+                    await event.reply("شناسه مقصد پیدا نشد؛ دستور را داخل گروه یا کانال مقصد بفرست.")
+                    return
+                records = config.get("private_contact_cache", [])
+                if not records:
+                    await event.reply("ابتدا .ذخیره مخاطبین پیوی را اجرا کن.")
+                    return
+                try:
+                    indexes = sorted(set(int(value.strip()) for value in raw_indexes.split(",") if value.strip()))
+                except ValueError:
+                    await event.reply("فرمت شماره‌ها درست نیست. نمونه: .دعوت پیوی‌ها 1,2,3")
+                    return
+                if not indexes or any(index < 1 or index > len(records) for index in indexes):
+                    await event.reply(f"شماره‌ها باید بین 1 تا {len(records)} باشند.")
+                    return
+                if len(indexes) > 10:
+                    await event.reply("در هر مرحله حداکثر ۱۰ مخاطب را انتخاب کن.")
+                    return
+                try:
+                    target_entity = await client.get_entity(int(chat_id))
+                    target_kind = target_entity.__class__.__name__.lower()
+                    if target_kind not in ("chat", "channel"):
+                        await event.reply("مقصد باید گروه یا کانال باشد.")
+                        return
+                    selected = []
+                    skipped = []
+                    for index in indexes:
+                        record = records[index - 1]
+                        if not record.get("access_hash"):
+                            skipped.append(index)
+                        else:
+                            selected.append((target_entity, record))
+                    if not selected:
+                        await event.reply("برای انتخاب‌های واردشده access_hash موجود نیست؛ دوباره فهرست را ذخیره کن.")
+                        return
+                except Exception as exc:
+                    logging.exception("Preparing selected private-chat invitations failed")
+                    await event.reply(f"آماده‌سازی مقصد ناموفق بود: {exc}")
+                    return
+                if _bulk_operation_task is not None and not _bulk_operation_task.done():
+                    await event.reply("یک عملیات گروهی در حال اجراست؛ ابتدا آن را تمام یا لغو کن.")
+                    return
+                _bulk_pending_operation = ("invite_selected_users", selected)
+                skip_note = f"\nغیرقابل دعوت به‌دلیل نبود اطلاعات: {', '.join(map(str, skipped))}" if skipped else ""
+                await event.reply(
+                    f"📨 پیش‌نمایش دعوت به «{getattr(target_entity, 'title', 'گروه/کانال')}»\n"
+                    f"انتخاب‌شده: {len(selected)} نفر{skip_note}\n"
+                    "برای اجرا .انجام عملیات را بفرست؛ برای انصراف .لغو عملیات"
+                )
+                return
+
+            # Bulk dialog management: preview first, then explicit confirmation.
             bulk_commands = {
                 "آرشیو همه پیوی": ("archive_private", "پیوی‌های کاربران"),
                 "بازگردانی همه آرشیو": ("restore_archived", "گفتگوهای آرشیوشده"),
