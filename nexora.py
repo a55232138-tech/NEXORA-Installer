@@ -2902,7 +2902,19 @@ async def on_message(client, event):
                 except Exception:
                     logging.exception("دریافت شناسه حساب برای پنل ناموفق بود.")
                     panel_text += "\nآیدی حساب: دریافت نشد."
-                await event.reply(panel_text)
+                # Soroush Plus rejects oversized messages; send the panel in safe chunks.
+                remaining_panel = panel_text
+                while remaining_panel:
+                    if len(remaining_panel) <= 3500:
+                        panel_chunk = remaining_panel
+                        remaining_panel = ""
+                    else:
+                        split_at = remaining_panel.rfind("\n", 0, 3500)
+                        if split_at <= 0:
+                            split_at = 3500
+                        panel_chunk = remaining_panel[:split_at]
+                        remaining_panel = remaining_panel[split_at:].lstrip("\n")
+                    await event.reply(panel_chunk)
                 return
             if command == "format_alias":
                 parts_fmt = argument.split()
