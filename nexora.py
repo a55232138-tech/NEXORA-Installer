@@ -816,7 +816,7 @@ PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 .دعوت پیوی‌ها 1-100   انتخاب بازه از فهرست زنده و پیش‌نمایش دعوت به همین گروه/کانال
 .دعوت پیوی‌ها 1,3,8    انتخاب چند شماره جداگانه
 فهرست فقط همان لحظه در حافظه اجرا ساخته می‌شود و در تنظیمات یا دفترچه مخاطبین ذخیره نمی‌شود.
-پس از تأیید، دعوت‌ها خودکار در دسته‌های ۲۰تایی با مکث ۵ ثانیه‌ای بین دسته‌ها انجام می‌شوند؛ حداکثر ۱۰۰۰ انتخاب در هر فرمان.
+پس از تأیید، دعوت‌ها خودکار در دسته‌های ۲۰تایی با مکث ۵ ثانیه‌ای بین دسته‌ها انجام می‌شوند؛ حداکثر ۱۰۰ انتخاب در هر فرمان.
 
 【 مدیریت گفتگوها و عملیات گروهی 】
 .آرشیو                 آرشیو همین گفتگو
@@ -1445,8 +1445,8 @@ async def on_message(client, event):
                             start_index, end_index = int(start_text.strip()), int(end_text.strip())
                             if start_index < 1 or end_index < start_index:
                                 raise ValueError("بازه شماره‌ها نامعتبر است.")
-                            if end_index - start_index > 999:
-                                raise ValueError("در هر فرمان حداکثر ۱۰۰۰ شماره قابل انتخاب است.")
+                            if end_index - start_index > 99:
+                                raise ValueError("در هر فرمان حداکثر ۱۰۰ نفر قابل انتخاب است.")
                             index_set.update(range(start_index, end_index + 1))
                         else:
                             index_set.add(int(token))
@@ -1457,8 +1457,8 @@ async def on_message(client, event):
                 if not indexes or any(index < 1 for index in indexes):
                     await event.reply("شماره‌های انتخابی باید عدد مثبت باشند.")
                     return
-                if len(indexes) > 1000:
-                    await event.reply("در هر فرمان حداکثر ۱۰۰۰ نفر قابل انتخاب است.")
+                if len(indexes) > 100:
+                    await event.reply("در هر فرمان حداکثر ۱۰۰ نفر قابل انتخاب است.")
                     return
                 try:
                     target_entity = await client.get_entity(int(chat_id))
