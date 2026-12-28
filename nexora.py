@@ -1461,10 +1461,25 @@ async def on_message(client, event):
                     await event.reply("در هر فرمان حداکثر ۱۰۰ نفر قابل انتخاب است.")
                     return
                 try:
-                    target_entity = await client.get_entity(int(chat_id))
-                    target_kind = target_entity.__class__.__name__.lower()
+                    # Resolve the destination from the live event, not its marked
+                    # numeric chat_id. Marked IDs are not always accepted by get_entity.
+                    target_entity = getattr(event, "chat", None)
+                    if target_entity is None:
+                        get_chat = getattr(event, "get_chat", None)
+                        if callable(get_chat):
+                            try:
+                                target_entity = await _maybe_await(get_chat())
+                            except Exception:
+                                logging.debug("Could not resolve destination via event.get_chat()", exc_info=True)
+                    if target_entity is None:
+                        get_input_chat = getattr(event, "get_input_chat", None)
+                        if callable(get_input_chat):
+                            input_chat = await _maybe_await(get_input_chat())
+                            if input_chat is not None:
+                                target_entity = await client.get_entity(input_chat)
+                    target_kind = target_entity.__class__.__name__.lower() if target_entity is not None else ""
                     if target_kind not in ("chat", "channel"):
-                        await event.reply("مقصد باید گروه یا کانال باشد.")
+                        await event.reply("مقصد باید گروه یا کانال قابل‌شناسایی باشد؛ دستور را داخل خود گروه/کانال مقصد بفرست.")
                         return
                     private_users = []
                     seen_private = set()
