@@ -812,7 +812,8 @@ PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 .توقف همگانی          لغو همه کارهای پس‌زمینه
 
 【 دعوت مستقیم از پیوی‌ها بدون ذخیره مخاطب 】
-.دعوت پیوی‌ها 1,2      انتخاب از فهرست زنده پیوی‌ها و پیش‌نمایش دعوت به همین گروه/کانال
+.فهرست پیوی‌ها        نمایش فهرست زنده پیوی‌ها با شماره، بدون ذخیره
+.دعوت پیوی‌ها 1,2      انتخاب از همان فهرست زنده و پیش‌نمایش دعوت به همین گروه/کانال
 فهرست فقط همان لحظه در حافظه اجرا ساخته می‌شود و در تنظیمات یا دفترچه مخاطبین ذخیره نمی‌شود؛ حداکثر ۱۰ نفر در هر مرحله.
 نکته: دعوت فقط برای شناسه‌های انتخاب‌شده انجام می‌شود؛ حداکثر ۱۰ نفر در هر مرحله.
 
@@ -1394,6 +1395,34 @@ async def on_message(client, event):
             normalized_command = command_text.replace("‌", " ").strip()
             # Build the private-dialog index in memory only; never persist contacts.
             global _bulk_pending_operation, _bulk_operation_task
+            if normalized_command == "فهرست پیوی‌ها":
+                private_users = []
+                seen_private = set()
+                async for dialog in client.iter_dialogs():
+                    entity = getattr(dialog, "entity", None)
+                    if entity is None:
+                        continue
+                    entity_kind = entity.__class__.__name__.lower()
+                    is_user_dialog = entity_kind == "user" or bool(getattr(dialog, "is_user", False))
+                    if not is_user_dialog or getattr(entity, "bot", False) or getattr(entity, "is_self", False):
+                        continue
+                    user_id = getattr(entity, "id", None)
+                    access_hash = getattr(entity, "access_hash", None)
+                    if user_id is None or access_hash is None or str(user_id) in seen_private:
+                        continue
+                    seen_private.add(str(user_id))
+                    first_name = getattr(entity, "first_name", "") or ""
+                    last_name = getattr(entity, "last_name", "") or ""
+                    name = (first_name + " " + last_name).strip() or getattr(entity, "username", None) or str(user_id)
+                    private_users.append(name)
+                lines = ["📨 فهرست زنده پیوی‌های قابل‌شناسایی (بدون ذخیره):"]
+                lines.extend(f"{index}. {name}" for index, name in enumerate(private_users[:100], 1))
+                if len(private_users) > 100:
+                    lines.append(f"… {len(private_users) - 100} مورد دیگر")
+                lines.append(f"مجموع: {len(private_users)} نفر")
+                lines.append("برای دعوت، داخل گروه/کانال مقصد بفرست: .دعوت پیوی‌ها 1,2")
+                await event.reply("\n".join(lines))
+                return
             if normalized_command.startswith("دعوت پیوی‌ها "):
                 raw_indexes = normalized_command[len("دعوت پیوی‌ها "):].strip()
                 if chat_id is None:
