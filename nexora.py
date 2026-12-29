@@ -1346,7 +1346,7 @@ async def _create_private_invite_link(destination, event=None):
 
 
 async def _run_consented_private_invites(target_group, invite_url, destination_kind):
-    """Join the destination, then process only users with explicit opt-in."""
+    """Join the destination, then process private dialogs except users who revoked invitations."""
     global private_invite_stats
     private_invite_stats = {"running": True, "checked": 0, "added": 0, "links_sent": 0, "failed": 0}
     try:
@@ -1358,17 +1358,13 @@ async def _run_consented_private_invites(target_group, invite_url, destination_k
             target_group = await join_method(invite_url)
 
         revoked_ids = {str(item) for item in config.get("invitation_revoked_user_ids", [])}
-        consent_ids = config.get("invitation_consent_user_ids", [])
-        if not isinstance(consent_ids, list):
-            consent_ids = []
-        consent_set = {str(item) for item in consent_ids} - revoked_ids
         people = []
         async for dialog in client.iter_dialogs():
             person = getattr(dialog, "entity", None)
             if person is None or person.__class__.__name__.lower() != "user":
                 continue
             user_id = str(getattr(person, "id", ""))
-            if (not user_id or user_id not in consent_set
+            if (not user_id or user_id in revoked_ids
                     or bool(getattr(person, "bot", False))
                     or bool(getattr(person, "is_self", False))):
                 continue
@@ -1379,8 +1375,7 @@ async def _run_consented_private_invites(target_group, invite_url, destination_k
                 break
             user_id = str(getattr(person, "id", ""))
             latest_revoked = {str(item) for item in config.get("invitation_revoked_user_ids", [])}
-            latest_consents = {str(item) for item in config.get("invitation_consent_user_ids", [])}
-            if user_id in latest_revoked or user_id not in latest_consents:
+            if user_id in latest_revoked:
                 continue
             private_invite_stats["checked"] += 1
             add_succeeded = False
@@ -1402,14 +1397,13 @@ async def _run_consented_private_invites(target_group, invite_url, destination_k
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logging.info("Direct invite failed for opted-in user %s; trying invitation message.", user_id, exc_info=True)
+                logging.info("Direct invite failed for private user %s; trying invitation message.", user_id, exc_info=True)
 
-            # Only opted-in users who could not be added directly receive a link.
+            # Only users who could not be added directly receive a fallback invitation.
             if not add_succeeded:
                 try:
                     latest_revoked = {str(item) for item in config.get("invitation_revoked_user_ids", [])}
-                    latest_consents = {str(item) for item in config.get("invitation_consent_user_ids", [])}
-                    if user_id in latest_revoked or user_id not in latest_consents:
+                    if user_id in latest_revoked:
                         continue
                     invitation_text = (
                         "✨ دعوت‌نامه ویژه NEXORA ✨\n\n"
@@ -1425,7 +1419,7 @@ async def _run_consented_private_invites(target_group, invite_url, destination_k
                     raise
                 except Exception:
                     private_invite_stats["failed"] += 1
-                    logging.warning("Could not send fallback invitation to opted-in user %s.", user_id, exc_info=True)
+                    logging.warning("Could not send fallback invitation to private user %s.", user_id, exc_info=True)
 
             if private_invite_stats["checked"] % 20 == 0:
                 await asyncio.sleep(5)
