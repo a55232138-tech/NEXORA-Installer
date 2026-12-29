@@ -1237,11 +1237,9 @@ async def _run_consented_private_invites(target_group, invite_url, destination_k
         if not isinstance(consent_ids, list):
             raise RuntimeError("فهرست رضایت دعوت معتبر نیست.")
         consent_set = {str(item) for item in consent_ids}
-        for dialog in client.iter_dialogs():
+        async for dialog in client.iter_dialogs():
             if asyncio.current_task().cancelling():
                 break
-            if inspect.isawaitable(dialog):
-                dialog = await dialog
             person = getattr(dialog, "entity", None)
             if person is None:
                 continue
