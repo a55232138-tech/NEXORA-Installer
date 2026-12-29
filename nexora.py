@@ -1247,11 +1247,19 @@ def _invite_destination_kind(entity, event=None):
 
 
 async def _create_private_invite_link(destination):
-    """Create/reuse a permanent invite link for a group or broadcast channel."""
+    """Create/reuse an invite link after resolving a valid API input peer."""
     request_type = getattr(splus_functions.messages, "ExportChatInviteRequest", None)
     if request_type is None:
         raise RuntimeError("API ساخت لینک دعوت در نسخه فعلی SPlusPy در دسترس نیست.")
-    result = await client(request_type(peer=destination))
+    if destination is None:
+        raise RuntimeError("شناسه یا موجودیت مقصد از رویداد دریافت نشد.")
+    get_input_entity = getattr(client, "get_input_entity", None)
+    if not callable(get_input_entity):
+        raise RuntimeError("نسخه فعلی SPlusPy امکان تبدیل مقصد به InputPeer را ندارد.")
+    input_peer = await get_input_entity(destination)
+    if input_peer is None:
+        raise RuntimeError("تبدیل مقصد به InputPeer ناموفق بود.")
+    result = await client(request_type(peer=input_peer))
     link = getattr(result, "link", None)
     if not isinstance(link, str) or not link.startswith(("https://", "http://")):
         raise RuntimeError("سرور لینک دعوت معتبری برنگرداند.")
@@ -1579,6 +1587,14 @@ async def on_message(client, event):
                     return
                 try:
                     destination = await event.get_chat()
+                    if destination is None:
+                        destination = getattr(event, "chat", None)
+                    if destination is None:
+                        destination = getattr(event, "chat_id", None)
+                    if destination is not None and not hasattr(destination, "id"):
+                        resolver = getattr(client, "get_entity", None)
+                        if callable(resolver):
+                            destination = await resolver(destination)
                     destination_kind = _invite_destination_kind(destination, event)
                     if destination_kind is None:
                         await event.reply("❌ این گفتگو گروه، سوپرگروه یا کانال نیست.")
