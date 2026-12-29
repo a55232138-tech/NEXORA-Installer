@@ -811,12 +811,11 @@ PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 .بازی سکه             شیر یا خط
 .توقف همگانی          لغو همه کارهای پس‌زمینه
 
-【 دعوت از فهرست پیوی‌ها 】
-.فهرست پیوی‌ها          نمایش فهرست موقت
-.دعوت پیوی‌ها 1-20      انتخاب شماره‌ها
+【 دعوت رضایت‌محور پیوی‌ها 】
+.دعوت همه پیوی ها       آماده‌سازی دعوت فقط برای افراد رضایت‌داده
 .انجام عملیات           تأیید دعوت
 .لغو عملیات             لغو درخواست
-فهرست در حافظه موقت است و مخاطبی ذخیره نمی‌شود؛ حداکثر ۱۰۰ انتخاب در هر درخواست.
+رضایت‌دادن: ارسال «اجازه دعوت» در پیوی؛ لغو رضایت: ارسال «لغو اجازه دعوت».
 
 【 مدیریت گفتگوها و عملیات گروهی 】
 .آرشیو                 آرشیو همین گفتگو
@@ -1288,6 +1287,30 @@ async def on_message(client, event):
         is_outgoing = bool(getattr(event, "out", False))
         feature_text = text[len(prefix):].strip() if text.startswith(prefix) else text
 
+        # Invitation consent is opt-in and managed by each user in their own private chat.
+        if not is_outgoing and incoming_private and text:
+            consent_command = " ".join(text.replace("\u200c", " ").replace("\u200d", " ").split())
+            consent_sender_id = getattr(event, "sender_id", None)
+            if consent_sender_id is None:
+                consent_sender = getattr(event, "sender", None)
+                consent_sender_id = getattr(consent_sender, "id", None) if consent_sender else None
+            if consent_sender_id is not None and consent_command in ("اجازه دعوت", "لغو اجازه دعوت"):
+                consent_ids = config.setdefault("invitation_consent_user_ids", [])
+                if not isinstance(consent_ids, list):
+                    consent_ids = []
+                    config["invitation_consent_user_ids"] = consent_ids
+                consent_id = str(consent_sender_id)
+                if consent_command == "اجازه دعوت":
+                    if consent_id not in {str(item) for item in consent_ids}:
+                        consent_ids.append(consent_id)
+                        save_config()
+                    await event.reply("✅ رضایت شما ثبت شد. فقط برای دعوت به گروه‌هایی که مدیر درخواست می‌کند استفاده می‌شود. برای لغو هر زمان «لغو اجازه دعوت» را بفرست.")
+                else:
+                    config["invitation_consent_user_ids"] = [str(item) for item in consent_ids if str(item) != consent_id]
+                    save_config()
+                    await event.reply("✅ رضایت دعوت شما لغو شد؛ دیگر در دعوت‌های گروهی انتخاب نمی‌شوید.")
+                return
+
         # Queue reactions before any moderation/protection handler can return.
         # This keeps the reaction feature independent from group-protection logic.
         if (
@@ -1401,68 +1424,11 @@ async def on_message(client, event):
             normalized_command = " ".join(command_text.replace("\u200c", " ").replace("\u200d", " ").replace("\u00a0", " ").split())
             # Build the private-dialog index in memory only; never persist contacts.
             global _bulk_pending_operation, _bulk_operation_task
-            if normalized_command == "فهرست پیوی ها":
-                private_users = []
-                seen_private = set()
-                async for dialog in client.iter_dialogs():
-                    entity = getattr(dialog, "entity", None)
-                    if entity is None:
-                        continue
-                    entity_kind = entity.__class__.__name__.lower()
-                    is_user_dialog = entity_kind == "user" or bool(getattr(dialog, "is_user", False))
-                    if not is_user_dialog or getattr(entity, "bot", False) or getattr(entity, "is_self", False):
-                        continue
-                    user_id = getattr(entity, "id", None)
-                    access_hash = getattr(entity, "access_hash", None)
-                    if user_id is None or access_hash is None or str(user_id) in seen_private:
-                        continue
-                    seen_private.add(str(user_id))
-                    first_name = getattr(entity, "first_name", "") or ""
-                    last_name = getattr(entity, "last_name", "") or ""
-                    name = (first_name + " " + last_name).strip() or getattr(entity, "username", None) or str(user_id)
-                    private_users.append(name)
-                lines = ["📨 فهرست زنده پیوی‌های قابل‌شناسایی (بدون ذخیره):"]
-                lines.extend(f"{index}. {name}" for index, name in enumerate(private_users[:100], 1))
-                if len(private_users) > 100:
-                    lines.append(f"… {len(private_users) - 100} مورد دیگر")
-                lines.append(f"مجموع: {len(private_users)} نفر")
-                lines.append("برای دعوت، داخل گروه/کانال مقصد بفرست: .دعوت پیوی‌ها 1,2")
-                await event.reply("\n".join(lines))
-                return
-            if normalized_command.startswith("دعوت پیوی ها "):
-                raw_indexes = normalized_command[len("دعوت پیوی ها "):].strip()
+            if normalized_command == "دعوت همه پیوی ها":
                 if chat_id is None:
                     await event.reply("شناسه مقصد پیدا نشد؛ دستور را داخل گروه یا کانال مقصد بفرست.")
                     return
                 try:
-                    index_set = set()
-                    for token in raw_indexes.split(","):
-                        token = token.strip()
-                        if not token:
-                            continue
-                        if "-" in token:
-                            start_text, end_text = token.split("-", 1)
-                            start_index, end_index = int(start_text.strip()), int(end_text.strip())
-                            if start_index < 1 or end_index < start_index:
-                                raise ValueError("بازه شماره‌ها نامعتبر است.")
-                            if end_index - start_index > 99:
-                                raise ValueError("در هر فرمان حداکثر ۱۰۰ نفر قابل انتخاب است.")
-                            index_set.update(range(start_index, end_index + 1))
-                        else:
-                            index_set.add(int(token))
-                    indexes = sorted(index_set)
-                except ValueError:
-                    await event.reply("فرمت شماره‌ها درست نیست. نمونه: .دعوت پیوی‌ها 1-100 یا .دعوت پیوی‌ها 1,3,8")
-                    return
-                if not indexes or any(index < 1 for index in indexes):
-                    await event.reply("شماره‌های انتخابی باید عدد مثبت باشند.")
-                    return
-                if len(indexes) > 100:
-                    await event.reply("در هر فرمان حداکثر ۱۰۰ نفر قابل انتخاب است.")
-                    return
-                try:
-                    # Resolve the actual Chat/Channel entity without passing a possibly
-                    # unresolved InputPeer or marked ID to get_entity().
                     target_entity = getattr(event, "chat", None)
                     target_kind = target_entity.__class__.__name__.lower() if target_entity is not None else ""
                     if target_kind not in ("chat", "channel"):
@@ -1478,8 +1444,6 @@ async def on_message(client, event):
                                 logging.debug("Could not resolve destination via event.get_chat()", exc_info=True)
                     if target_entity is None:
                         try:
-                            # iter_dialogs returns resolved entities and input entities
-                            # already associated with this account's open dialogs.
                             destination_dialog = await _forward_find_dialog(chat_id)
                             candidate = getattr(destination_dialog, "entity", None)
                             candidate_kind = candidate.__class__.__name__.lower() if candidate is not None else ""
@@ -1489,9 +1453,14 @@ async def on_message(client, event):
                             logging.debug("Could not resolve destination from open dialogs", exc_info=True)
                     target_kind = target_entity.__class__.__name__.lower() if target_entity is not None else ""
                     if target_kind not in ("chat", "channel"):
-                        await event.reply("مقصد قابل‌شناسایی نیست؛ دستور را داخل خود گروه/کانال مقصد بفرست و مطمئن شو حساب عضو آن است.")
+                        await event.reply("مقصد قابل‌شناسایی نیست؛ دستور را داخل خود گروه مقصد بفرست و مطمئن شو حساب عضو آن است.")
                         return
-                    private_users = []
+
+                    consent_ids = config.get("invitation_consent_user_ids", [])
+                    if not isinstance(consent_ids, list):
+                        consent_ids = []
+                    consent_set = {str(item) for item in consent_ids}
+                    selected = []
                     seen_private = set()
                     async for dialog in client.iter_dialogs():
                         entity = getattr(dialog, "entity", None)
@@ -1506,33 +1475,29 @@ async def on_message(client, event):
                         if user_id is None or access_hash is None or str(user_id) in seen_private:
                             continue
                         seen_private.add(str(user_id))
-                        first_name = getattr(entity, "first_name", "") or ""
-                        last_name = getattr(entity, "last_name", "") or ""
-                        name = (first_name + " " + last_name).strip() or getattr(entity, "username", None) or str(user_id)
-                        private_users.append({
+                        if str(user_id) not in consent_set:
+                            continue
+                        selected.append((target_entity, {
                             "id": str(user_id),
                             "access_hash": str(access_hash),
-                            "name": name,
-                        })
-                    if any(index > len(private_users) for index in indexes):
-                        await event.reply(
-                            f"در فهرست زنده پیوی‌های قابل‌شناسایی فقط {len(private_users)} نفر وجود دارد؛ "
-                            f"شماره‌ها را بین 1 تا {len(private_users)} انتخاب کن."
-                        )
+                            "name": (str(getattr(entity, "first_name", "") or "") + " " + str(getattr(entity, "last_name", "") or "")).strip()
+                                     or getattr(entity, "username", None) or str(user_id),
+                        }))
+                    if not selected:
+                        await event.reply("فعلاً هیچ پیویِ قابل‌شناسایی که رضایت دعوت داده باشد پیدا نشد.")
                         return
-                    selected = [(target_entity, private_users[index - 1]) for index in indexes]
                 except Exception as exc:
-                    logging.exception("Preparing live private-dialog invitations failed")
-                    await event.reply(f"آماده‌سازی فهرست پیوی‌ها یا مقصد ناموفق بود: {exc}")
+                    logging.exception("Preparing consent-based private-dialog invitations failed")
+                    await event.reply(f"آماده‌سازی دعوت ناموفق بود: {exc}")
                     return
                 if _bulk_operation_task is not None and not _bulk_operation_task.done():
                     await event.reply("یک عملیات گروهی در حال اجراست؛ ابتدا آن را تمام یا لغو کن.")
                     return
                 _bulk_pending_operation = ("invite_selected_users", selected)
                 await event.reply(
-                    f"📨 پیش‌نمایش دعوت به «{getattr(target_entity, 'title', 'گروه/کانال')}»\n"
-                    f"افراد انتخاب‌شده از فهرست زنده پیوی‌ها: {len(selected)} نفر\n"
-                    "هیچ مخاطبی ذخیره نمی‌شود. برای اجرا .انجام عملیات را بفرست؛ برای انصراف .لغو عملیات"
+                    f"📨 پیش‌نمایش دعوت به «{getattr(target_entity, 'title', 'گروه')}»\\n"
+                    f"تعداد افراد رضایت‌داده و قابل‌شناسایی: {len(selected)} نفر\\n"
+                    "افراد فاقد رضایت کاملاً حذف شده‌اند. برای اجرا .انجام عملیات و برای انصراف .لغو عملیات"
                 )
                 return
 
