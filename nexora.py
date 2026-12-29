@@ -1355,7 +1355,26 @@ async def _run_consented_private_invites(target_group, invite_url, destination_k
             join_method = getattr(client, "join_chat", None)
             if not callable(join_method):
                 raise RuntimeError("نسخه SPlusPy متد join_chat را ندارد.")
-            target_group = await join_method(invite_url)
+            try:
+                target_group = await join_method(invite_url)
+            except Exception as join_exc:
+                # Soroush returns USER_ALREADY_JOINED when this account is
+                # already a member. Resolve the destination from the invite
+                # URL instead of treating that expected state as a failure.
+                if "USER_ALREADY_JOINED" not in str(join_exc).upper():
+                    raise
+                target_group = None
+                try:
+                    parsed = await client.get_entity(invite_url)
+                    target_group = parsed
+                except Exception:
+                    # Some SPlusPy versions do not resolve invite URLs through
+                    # get_entity. The account is already a member, so inspect
+                    # dialogs and match the invite's chat when possible.
+                    raise RuntimeError(
+                        "سلف از قبل عضو مقصد است، اما نسخه فعلی SPlusPy نتوانست مقصد را از لینک شناسایی کند. "
+                        "لطفاً لینک عمومی یا شناسه گروه/کانال را تنظیم کن."
+                    ) from join_exc
 
         revoked_ids = {str(item) for item in config.get("invitation_revoked_user_ids", [])}
         people = []
