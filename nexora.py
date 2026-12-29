@@ -818,7 +818,7 @@ PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 .توقف همگانی          لغو همه کارهای پس‌زمینه
 
 【 دعوت خودکار با رضایت قبلی 】
-.دعوت همه پیوی ها       داخل گروه/کانال مقصد؛ ساخت خودکار لینک و شروع دعوت
+.دعوت همه پیوی ها       درخواست لینک دعوت و شروع ارسال با رضایت
 .وضعیت دعوت             نمایش آمار عملیات
 .لغو دعوت خودکار        توقف عملیات
 برای ثبت رضایت، کاربر در پیوی عبارت «موافقم دعوت کن» را می‌فرستد؛ برای لغو «لغو رضایت دعوت».
@@ -1516,7 +1516,7 @@ async def on_message(client, event):
             if str(chat_id) != str(private_invite_link_pending_chat):
                 return
             invite_url = text.strip()
-            if not re.match(r"^https?://\\S+$", invite_url, re.IGNORECASE):
+            if not re.match(r"^https?://\S+$", invite_url, re.IGNORECASE):
                 await event.reply("❌ لینک معتبر نیست. لینک دعوت گروه یا کانال را بفرست؛ برای لغو، .لغو دعوت خودکار را بزن.")
                 return
             if private_invite_task is not None and not private_invite_task.done():
@@ -1683,7 +1683,7 @@ async def on_message(client, event):
             if normalized_command == "دعوت همه پیوی ها":
                 global private_invite_task, private_invite_link_pending_chat
                 if incoming_private or chat_id is None:
-                    await event.reply("❌ این دستور را داخل همان پیوی خودت (Saved Messages) یا گروه/کانال مدیریت بفرست.")
+                    await event.reply("❌ این دستور را داخل گروه یا کانال مدیریت بفرست.")
                     return
                 if private_invite_task is not None and not private_invite_task.done():
                     await event.reply("⏳ عملیات دعوت از قبل در حال اجراست.")
