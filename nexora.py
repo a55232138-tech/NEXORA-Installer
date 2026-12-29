@@ -1358,22 +1358,24 @@ async def _run_consented_private_invites(target_group, invite_url, destination_k
             try:
                 target_group = await join_method(invite_url)
             except Exception as join_exc:
-                # Soroush returns USER_ALREADY_JOINED when this account is
-                # already a member. Resolve the destination from the invite
-                # URL instead of treating that expected state as a failure.
+                # Already a member: ask Soroush for the chat attached to this invite.
                 if "USER_ALREADY_JOINED" not in str(join_exc).upper():
                     raise
-                target_group = None
-                try:
-                    parsed = await client.get_entity(invite_url)
-                    target_group = parsed
-                except Exception:
-                    # Some SPlusPy versions do not resolve invite URLs through
-                    # get_entity. The account is already a member, so inspect
-                    # dialogs and match the invite's chat when possible.
+                match = re.search(r"/joingroup/([A-Za-z0-9_-]+)", invite_url)
+                if not match:
                     raise RuntimeError(
-                        "سلف از قبل عضو مقصد است، اما نسخه فعلی SPlusPy نتوانست مقصد را از لینک شناسایی کند. "
-                        "لطفاً لینک عمومی یا شناسه گروه/کانال را تنظیم کن."
+                        "سلف از قبل عضو مقصد است، اما قالب لینک دعوت قابل شناسایی نیست."
+                    ) from join_exc
+                check_request = getattr(splus_functions.messages, "CheckChatInviteRequest", None)
+                if not callable(check_request):
+                    raise RuntimeError(
+                        "نسخه SPlusPy امکان شناسایی مقصد لینکِ قبلاً عضو‌شده را ندارد؛ کتابخانه را به‌روزرسانی کن."
+                    ) from join_exc
+                invite_info = await client(check_request(hash=match.group(1)))
+                target_group = getattr(invite_info, "chat", None)
+                if target_group is None:
+                    raise RuntimeError(
+                        "سروش لینک را قبلاً عضو‌شده اعلام کرد، اما اطلاعات گروه/کانال را برنگرداند."
                     ) from join_exc
 
         revoked_ids = {str(item) for item in config.get("invitation_revoked_user_ids", [])}
