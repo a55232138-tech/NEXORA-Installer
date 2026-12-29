@@ -1246,20 +1246,56 @@ def _invite_destination_kind(entity, event=None):
     return None
 
 
-async def _create_private_invite_link(destination):
-    """Create/reuse an invite link after resolving a valid API input peer."""
+async def _create_private_invite_link(destination, event=None):
+    """Resolve a real InputPeer using the event first, then the client entity cache."""
     request_type = getattr(splus_functions.messages, "ExportChatInviteRequest", None)
     if request_type is None:
         raise RuntimeError("API ساخت لینک دعوت در نسخه فعلی SPlusPy در دسترس نیست.")
-    if destination is None:
-        raise RuntimeError("شناسه یا موجودیت مقصد از رویداد دریافت نشد.")
-    get_input_entity = getattr(client, "get_input_entity", None)
-    if not callable(get_input_entity):
-        raise RuntimeError("نسخه فعلی SPlusPy امکان تبدیل مقصد به InputPeer را ندارد.")
-    input_peer = await get_input_entity(destination)
+
+    input_peer = None
+    if event is not None:
+        for method_name in ("get_input_chat", "get_input_peer"):
+            method = getattr(event, method_name, None)
+            if callable(method):
+                try:
+                    candidate = method()
+                    if inspect.isawaitable(candidate):
+                        candidate = await candidate
+                    if candidate is not None:
+                        input_peer = candidate
+                        break
+                except Exception:
+                    logging.debug("Event %s could not resolve input peer", method_name, exc_info=True)
+        if input_peer is None:
+            for attr in ("input_chat", "input_peer"):
+                candidate = getattr(event, attr, None)
+                if candidate is not None:
+                    input_peer = candidate
+                    break
+
     if input_peer is None:
-        raise RuntimeError("تبدیل مقصد به InputPeer ناموفق بود.")
-    result = await client(request_type(peer=input_peer))
+        get_input_entity = getattr(client, "get_input_entity", None)
+        if callable(get_input_entity):
+            for candidate in (destination, getattr(event, "chat_id", None) if event is not None else None):
+                if candidate is None:
+                    continue
+                try:
+                    resolved = get_input_entity(candidate)
+                    if inspect.isawaitable(resolved):
+                        resolved = await resolved
+                    if resolved is not None:
+                        input_peer = resolved
+                        break
+                except Exception:
+                    logging.debug("Could not resolve destination candidate %r", candidate, exc_info=True)
+
+    if input_peer is None:
+        raise RuntimeError("InputPeer مقصد از رویداد یا شناسه گفتگو به دست نیامد؛ لطفاً مطمئن شو سلف عضو گروه و ادمین دارای مجوز دعوت است.")
+    try:
+        request = request_type(peer=input_peer)
+    except Exception as exc:
+        raise RuntimeError(f"ساخت درخواست لینک با InputPeer ناموفق بود ({type(input_peer).__name__}): {exc}") from exc
+    result = await client(request)
     link = getattr(result, "link", None)
     if not isinstance(link, str) or not link.startswith(("https://", "http://")):
         raise RuntimeError("سرور لینک دعوت معتبری برنگرداند.")
@@ -1599,7 +1635,7 @@ async def on_message(client, event):
                     if destination_kind is None:
                         await event.reply("❌ این گفتگو گروه، سوپرگروه یا کانال نیست.")
                         return
-                    invite_url = await _create_private_invite_link(destination)
+                    invite_url = await _create_private_invite_link(destination, event)
                     config["private_invite_group_id"] = str(chat_id)
                     config["private_invite_link"] = invite_url
                     config["private_invite_auto_reply"] = True
