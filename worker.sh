@@ -1,11 +1,19 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -Eeuo pipefail
-cd "$(dirname "$0")"
 
-PID_FILE="worker.pid"
-LOG_FILE="worker.log"
-READY_FILE="worker_ready.json"
-START_TIMEOUT=30
+BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$BASE_DIR"
+
+PID_FILE="$BASE_DIR/worker.pid"
+LOG_FILE="$BASE_DIR/worker.log"
+READY_FILE="$BASE_DIR/worker_ready.json"
+START_TIMEOUT="${NEXORA_WORKER_START_TIMEOUT:-120}"
+
+PYTHON_BIN="$(command -v python || command -v python3 || true)"
+if [ -z "$PYTHON_BIN" ]; then
+  echo "Python پیدا نشد؛ ابتدا bash start.sh را اجرا کن."
+  exit 1
+fi
 
 valid_pid() {
   [[ "${1:-}" =~ ^[0-9]+$ ]] && [ "${1:-0}" -gt 1 ]
@@ -14,9 +22,8 @@ valid_pid() {
 is_ready() {
   local expected_pid="$1"
   [ -s "$READY_FILE" ] || return 1
-  python - "$READY_FILE" "$expected_pid" <<'PY'
-import json
-import sys
+  "$PYTHON_BIN" - "$READY_FILE" "$expected_pid" <<'PY'
+import json, sys
 try:
     with open(sys.argv[1], encoding="utf-8") as f:
         data = json.load(f)
@@ -24,6 +31,11 @@ try:
 except Exception:
     raise SystemExit(1)
 PY
+}
+
+show_log() {
+  echo "---- آخرین گزارش Worker ----"
+  tail -n 60 "$LOG_FILE" 2>/dev/null || true
 }
 
 case "${1:-status}" in
@@ -35,7 +47,7 @@ case "${1:-status}" in
           echo "Worker روشن و آماده است. PID: $old_pid"
           exit 0
         fi
-        echo "Worker در حال راه‌اندازی است؛ منتظر می‌مانم..."
+        echo "یک پردازش Worker در حال راه‌اندازی است؛ منتظر می‌مانم..."
         pid="$old_pid"
       else
         rm -f "$PID_FILE"
@@ -47,35 +59,40 @@ case "${1:-status}" in
 
     if [ -z "$pid" ]; then
       rm -f "$READY_FILE" "${READY_FILE}.tmp"
-      nohup python -u worker_entry.py >> "$LOG_FILE" 2>&1 < /dev/null &
+      : >> "$LOG_FILE"
+      echo "" >> "$LOG_FILE"
+      echo "===== Worker start: $(date -Iseconds 2>/dev/null || date) =====" >> "$LOG_FILE"
+      nohup "$PYTHON_BIN" -u "$BASE_DIR/worker_entry.py" >> "$LOG_FILE" 2>&1 < /dev/null &
       pid="$!"
       printf '%s\n' "$pid" > "$PID_FILE"
     fi
 
     for ((i=0; i<START_TIMEOUT; i++)); do
-      if ! kill -0 "$pid" 2>/dev/null; then
-        break
-      fi
       if is_ready "$pid"; then
         echo "Worker با موفقیت احراز هویت شد و آماده است. PID: $pid"
         echo "گزارش: $LOG_FILE"
         exit 0
+      fi
+      if ! kill -0 "$pid" 2>/dev/null; then
+        break
       fi
       sleep 1
     done
 
     if valid_pid "$pid" && kill -0 "$pid" 2>/dev/null; then
       kill "$pid" 2>/dev/null || true
-      for ((i=0; i<5; i++)); do
+      for ((i=0; i<8; i++)); do
         kill -0 "$pid" 2>/dev/null || break
         sleep 1
       done
-      kill -KILL "$pid" 2>/dev/null || true
+      if kill -0 "$pid" 2>/dev/null; then
+        kill -KILL "$pid" 2>/dev/null || true
+      fi
     fi
     if [ -f "$READY_FILE" ] && ! is_ready "$pid"; then rm -f "$READY_FILE"; fi
     [ "$(cat "$PID_FILE" 2>/dev/null || true)" != "$pid" ] || rm -f "$PID_FILE"
-    echo "Worker طی ${START_TIMEOUT} ثانیه آماده نشد؛ گزارش:"
-    tail -n 40 "$LOG_FILE" 2>/dev/null || true
+    echo "Worker طی ${START_TIMEOUT} ثانیه آماده نشد."
+    show_log
     exit 1
     ;;
   off|stop)
@@ -83,7 +100,7 @@ case "${1:-status}" in
       pid="$(cat "$PID_FILE" 2>/dev/null || true)"
       if valid_pid "$pid" && kill -0 "$pid" 2>/dev/null; then
         kill "$pid" 2>/dev/null || true
-        for ((i=0; i<10; i++)); do
+        for ((i=0; i<15; i++)); do
           kill -0 "$pid" 2>/dev/null || break
           sleep 1
         done
@@ -94,10 +111,9 @@ case "${1:-status}" in
       else
         echo "Worker روشن نبود."
       fi
-      if [ -f "$READY_FILE" ] && is_ready "$pid"; then rm -f "$READY_FILE"; fi
-      rm -f "$PID_FILE"
+      rm -f "$READY_FILE" "${READY_FILE}.tmp" "$PID_FILE"
     else
-      echo "Worker روشن نیست."
+      echo "Worker خاموش نیست یا PID ثبت نشده است."
     fi
     ;;
   status)
@@ -107,12 +123,13 @@ case "${1:-status}" in
         if is_ready "$pid"; then
           echo "Worker روشن و آماده است. PID: $pid"
         else
-          echo "Worker در حال اجراست، اما هنوز آماده نیست. PID: $pid"
+          echo "Worker اجرا شده اما آماده نیست. PID: $pid"
+          show_log
           exit 1
         fi
       else
         echo "Worker خاموش است (PID قدیمی پاک شد)."
-        rm -f "$PID_FILE"
+        rm -f "$PID_FILE" "$READY_FILE" "${READY_FILE}.tmp"
         exit 1
       fi
     else
@@ -120,8 +137,11 @@ case "${1:-status}" in
       exit 1
     fi
     ;;
+  log|logs)
+    show_log
+    ;;
   *)
-    echo "استفاده: bash worker.sh on | off | status"
+    echo "استفاده: bash worker.sh on | off | status | log"
     exit 2
     ;;
 esac
