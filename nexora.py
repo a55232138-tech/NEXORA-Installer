@@ -1230,6 +1230,9 @@ async def _bulk_execute_operation(operation, targets):
                         save_config()
                 elif operation == "invite_selected_users":
                     target_entity, record = entity
+                    current_consents = config.get("invitation_consent_user_ids", [])
+                    if not isinstance(current_consents, list) or str(record["id"]) not in {str(item) for item in current_consents}:
+                        raise PermissionError("رضایت دعوت این کاربر لغو شده است.")
                     input_user = splus_types.InputUser(
                         user_id=int(record["id"]),
                         access_hash=int(record["access_hash"]),
