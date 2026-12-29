@@ -1346,39 +1346,45 @@ async def _create_private_invite_link(destination, event=None):
 
 
 async def _run_consented_private_invites(target_group, invite_url, destination_kind):
-    """Invite existing private-chat users covered by the owner's confirmed verbal consent."""
+    """Invite existing private-chat users and send each an invitation message."""
     global private_invite_stats
     private_invite_stats = {"running": True, "checked": 0, "added": 0, "links_sent": 0, "failed": 0}
     try:
-        # The owner confirmed that all existing private-chat users gave verbal consent.
-        # Build this run's allowlist in memory only; do not persist or export contacts.
         revoked_ids = {str(item) for item in config.get("invitation_revoked_user_ids", [])}
         consent_set = set()
+        people = []
+        # Collect the dialogs once. Re-iterating the remote dialog iterator can
+        # miss users on clients whose iterator is stateful.
         async for dialog in client.iter_dialogs():
             person = getattr(dialog, "entity", None)
             if person is None or person.__class__.__name__.lower() != "user":
                 continue
             user_id = str(getattr(person, "id", ""))
-            if user_id and user_id not in revoked_ids and not bool(getattr(person, "bot", False)) and not bool(getattr(person, "is_self", False)):
-                consent_set.add(user_id)
+            if (not user_id or user_id in revoked_ids
+                    or bool(getattr(person, "bot", False))
+                    or bool(getattr(person, "is_self", False))):
+                continue
+            consent_set.add(user_id)
+            people.append(person)
+
         config["invitation_consent_user_ids"] = sorted(consent_set)
-        async for dialog in client.iter_dialogs():
+        save_config()
+        for person in people:
             if asyncio.current_task().cancelling():
                 break
-            person = getattr(dialog, "entity", None)
-            if person is None:
-                continue
-            person_kind = person.__class__.__name__.lower()
             user_id = str(getattr(person, "id", ""))
-            current_consents = config.get("invitation_consent_user_ids", [])
-            current_consent_set = {str(item) for item in current_consents} if isinstance(current_consents, list) else set()
-            if person_kind != "user" or not user_id or user_id not in consent_set or user_id not in current_consent_set:
-                continue
-            if bool(getattr(person, "bot", False)) or bool(getattr(person, "is_self", False)):
+            latest_revoked = config.get("invitation_revoked_user_ids", [])
+            if user_id in {str(item) for item in latest_revoked}:
                 continue
             private_invite_stats["checked"] += 1
+
+            # Keep the direct-add behavior, but do not let a failed add prevent
+            # the user from receiving the invitation link.
             try:
-                input_user = splus_types.InputUser(user_id=int(user_id), access_hash=int(getattr(person, "access_hash")))
+                input_user = splus_types.InputUser(
+                    user_id=int(user_id),
+                    access_hash=int(getattr(person, "access_hash"))
+                )
                 if destination_kind == "group" and target_group.__class__.__name__.lower() in ("chat", "chatforbidden"):
                     await client(splus_functions.messages.AddChatUserRequest(
                         chat_id=int(getattr(target_group, "id")), user_id=input_user, fwd_limit=0
@@ -1391,17 +1397,29 @@ async def _run_consented_private_invites(target_group, invite_url, destination_k
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logging.info("Direct invite failed for consented user %s; trying invite link.", user_id, exc_info=True)
-                try:
-                    # Re-check consent immediately before sending a private invite link.
-                    latest = config.get("invitation_consent_user_ids", [])
-                    if not isinstance(latest, list) or user_id not in {str(item) for item in latest}:
-                        continue
-                    await client.send_message(person, "🔗 امکان افزودن مستقیم فراهم نشد؛ برای پیوستن به گروه/کانال از این لینک استفاده کن:\n" + invite_url)
-                    private_invite_stats["links_sent"] += 1
-                except Exception:
-                    private_invite_stats["failed"] += 1
-                    logging.warning("Could not send fallback invite link to consented user %s.", user_id, exc_info=True)
+                logging.info("Direct invite failed for private user %s; sending invitation link.", user_id, exc_info=True)
+
+            try:
+                latest_revoked = config.get("invitation_revoked_user_ids", [])
+                latest_consents = config.get("invitation_consent_user_ids", [])
+                if user_id in {str(item) for item in latest_revoked} or user_id not in {str(item) for item in latest_consents}:
+                    continue
+                invitation_text = (
+                    "✨ دعوت‌نامه ویژه NEXORA ✨\\n\\n"
+                    "سلام دوست عزیز! 👋\\n"
+                    "خوشحال می‌شیم در جمع ما کنارمون باشی. برای ورود، کافیه روی لینک زیر بزنی: 👇\\n\\n"
+                    f"🔗 {invite_url}\\n\\n"
+                    "🌟 حضورت باعث خوشحالی ماست.\\n"
+                    "اگر تمایلی به دریافت دعوت‌نامه‌های بعدی نداری، همینجا بنویس: «لغو رضایت دعوت»"
+                )
+                await client.send_message(person, invitation_text)
+                private_invite_stats["links_sent"] += 1
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                private_invite_stats["failed"] += 1
+                logging.warning("Could not send invitation message to private user %s.", user_id, exc_info=True)
+
             if private_invite_stats["checked"] % 20 == 0:
                 await asyncio.sleep(5)
             else:
@@ -1409,15 +1427,15 @@ async def _run_consented_private_invites(target_group, invite_url, destination_k
     except asyncio.CancelledError:
         raise
     except Exception:
-        logging.exception("Consent-based private invite operation failed.")
+        logging.exception("Private invite operation failed.")
         private_invite_stats["failed"] += 1
     finally:
         private_invite_stats["running"] = False
         try:
-            await client.send_message("me", "✅ عملیات دعوت پایان یافت.\n"
-                f"بررسی‌شده: {private_invite_stats['checked']}\n"
-                f"اضافه‌شده: {private_invite_stats['added']}\n"
-                f"لینک ارسال‌شده: {private_invite_stats['links_sent']}\n"
+            await client.send_message("me", "✅ عملیات دعوت پایان یافت.\\n"
+                f"بررسی‌شده: {private_invite_stats['checked']}\\n"
+                f"اضافه‌شده: {private_invite_stats['added']}\\n"
+                f"پیام دعوت ارسال‌شده: {private_invite_stats['links_sent']}\\n"
                 f"ناموفق: {private_invite_stats['failed']}")
         except Exception:
             logging.info("Private invite operation finished: %s", private_invite_stats)
