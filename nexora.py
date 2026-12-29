@@ -1638,18 +1638,47 @@ async def on_message(client, event):
                     await event.reply("⏳ عملیات دعوت از قبل در حال اجراست.")
                     return
                 try:
-                    destination = await event.get_chat()
+                    destination = None
+                    try:
+                        destination = await _maybe_await(event.get_chat())
+                    except Exception:
+                        logging.debug("event.get_chat could not resolve invite destination", exc_info=True)
                     if destination is None:
-                        destination = getattr(event, "chat", None)
-                    if destination is None:
-                        destination = getattr(event, "chat_id", None)
-                    if destination is not None and not hasattr(destination, "id"):
-                        resolver = getattr(client, "get_entity", None)
-                        if callable(resolver):
-                            destination = await resolver(destination)
+                        destination = getattr(event, "chat", None) or getattr(event, "_chat", None)
+
+                    # Resolve from SPlusPy's typed Peer before falling back to a
+                    # marked integer chat_id, which may not exist in the session cache.
+                    message_obj = getattr(event, "message", None)
+                    typed_peer = (
+                        getattr(event, "_chat_peer", None)
+                        or (getattr(message_obj, "peer_id", None) if message_obj is not None else None)
+                        or getattr(event, "peer_id", None)
+                    )
+                    resolver = getattr(client, "get_entity", None)
+                    if callable(resolver) and (destination is None or not hasattr(destination, "id")):
+                        for candidate in (typed_peer, destination, getattr(event, "chat_id", None)):
+                            if candidate is None:
+                                continue
+                            try:
+                                resolved = await _maybe_await(resolver(candidate))
+                                if resolved is not None:
+                                    destination = resolved
+                                    break
+                            except Exception:
+                                logging.debug(
+                                    "Could not resolve invite destination from %s",
+                                    type(candidate).__name__, exc_info=True
+                                )
+
                     destination_kind = _invite_destination_kind(destination, event)
+                    if destination_kind is None and typed_peer is not None:
+                        peer_name = type(typed_peer).__name__.lower()
+                        if peer_name == "peerchat":
+                            destination_kind = "group"
+                        elif peer_name == "peerchannel" and destination is not None:
+                            destination_kind = _invite_destination_kind(destination)
                     if destination_kind is None:
-                        await event.reply("❌ این گفتگو گروه، سوپرگروه یا کانال نیست.")
+                        await event.reply("❌ نوع مقصد از رویداد سروش‌پلاس قابل تشخیص نیست؛ فرمان را داخل خود گروه یا کانال مقصد بفرست.")
                         return
                     invite_url = await _create_private_invite_link(destination, event)
                     config["private_invite_group_id"] = str(chat_id)
