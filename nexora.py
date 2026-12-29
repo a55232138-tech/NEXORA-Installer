@@ -1515,6 +1515,11 @@ async def on_message(client, event):
         if is_outgoing and private_invite_link_pending_chat is not None:
             if str(chat_id) != str(private_invite_link_pending_chat):
                 return
+            pending_command = " ".join(text.replace("\\u200c", " ").replace("\\u200d", " ").split())
+            if pending_command == prefix + "لغو دعوت خودکار":
+                private_invite_link_pending_chat = None
+                await event.reply("⏹ دریافت لینک لغو شد.")
+                return
             invite_url = text.strip()
             if not re.match(r"^https?://\S+$", invite_url, re.IGNORECASE):
                 await event.reply("❌ لینک معتبر نیست. لینک دعوت گروه یا کانال را بفرست؛ برای لغو، .لغو دعوت خودکار را بزن.")
