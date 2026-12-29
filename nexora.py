@@ -1672,29 +1672,16 @@ async def on_message(client, event):
                     if destination is None:
                         destination = getattr(event, "chat", None) or getattr(event, "_chat", None)
 
-                    # Resolve from SPlusPy's typed Peer before falling back to a
-                    # marked integer chat_id, which may not exist in the session cache.
+                    # Keep the original SPlusPy event intact. Its typed peer and
+                    # cached input chat are resolved by _create_private_invite_link;
+                    # calling get_entity(PeerChannel/chat_id) here can fail when the
+                    # session cache has no access_hash and prevents link creation.
                     message_obj = getattr(event, "message", None)
                     typed_peer = (
                         getattr(event, "_chat_peer", None)
                         or (getattr(message_obj, "peer_id", None) if message_obj is not None else None)
                         or getattr(event, "peer_id", None)
                     )
-                    resolver = getattr(client, "get_entity", None)
-                    if callable(resolver) and (destination is None or not hasattr(destination, "id")):
-                        for candidate in (typed_peer, destination, getattr(event, "chat_id", None)):
-                            if candidate is None:
-                                continue
-                            try:
-                                resolved = await _maybe_await(resolver(candidate))
-                                if resolved is not None:
-                                    destination = resolved
-                                    break
-                            except Exception:
-                                logging.debug(
-                                    "Could not resolve invite destination from %s",
-                                    type(candidate).__name__, exc_info=True
-                                )
 
                     destination_kind = _invite_destination_kind(destination, event)
                     if destination_kind is None and typed_peer is not None:
