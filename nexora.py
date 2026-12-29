@@ -151,6 +151,9 @@ DEFAULT_CONFIG = {
     "forward_destination_chat_id": "",
     "forward_loop_enabled": False,
     "forward_delay_seconds": 0.0,
+    "invitation_consent_user_ids": [],
+    "private_invite_link": "",
+    "private_invite_group_id": "",
 }
 
 logging.basicConfig(
@@ -244,6 +247,8 @@ banner_lock = asyncio.Lock()
 
 # FORWARD_LOOP_V2 — preserve peer type using SPlusPy marked chat IDs.
 forward_loop_task = None
+private_invite_task = None
+private_invite_stats = {"running": False, "checked": 0, "added": 0, "links_sent": 0, "failed": 0}
 
 
 async def _forward_marked_chat_id(event):
@@ -811,11 +816,13 @@ PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 .بازی سکه             شیر یا خط
 .توقف همگانی          لغو همه کارهای پس‌زمینه
 
-【 دعوت خودکار با درخواست کاربر 】
+【 دعوت خودکار با رضایت قبلی 】
 .تنظیم لینک دعوت لینک   ثبت لینک واقعی گروه یا کانال
-.دعوت همه پیوی ها       فعال‌سازی پاسخ خودکار به درخواست لینک در پیوی‌ها
-.لغو دعوت خودکار        غیرفعال‌کردن پاسخ خودکار
-فقط وقتی کاربر در پیوی صریحاً لینک/دعوت بخواهد، لینک برایش ارسال می‌شود.
+.تنظیم گروه دعوت        ثبت گروه مقصد (دستور را داخل گروه بفرست)
+.دعوت همه پیوی ها       دعوت خودکار افراد دارای رضایت ثبت‌شده
+.وضعیت دعوت             نمایش آمار عملیات
+.لغو دعوت خودکار        توقف عملیات دعوت
+برای ثبت رضایت، کاربر در پیوی عبارت «موافقم دعوت کن» را می‌فرستد؛ برای لغو «لغو رضایت دعوت».
 
 【 مدیریت گفتگوها و عملیات گروهی 】
 .آرشیو                 آرشیو همین گفتگو
@@ -1194,6 +1201,76 @@ async def _bulk_collect_dialogs(operation):
     return targets
 
 
+async def _run_consented_private_invites():
+    """Invite only users who explicitly opted in through their own private chat."""
+    global private_invite_stats
+    private_invite_stats = {"running": True, "checked": 0, "added": 0, "links_sent": 0, "failed": 0}
+    try:
+        group_id = str(config.get("private_invite_group_id", "")).strip()
+        invite_url = str(config.get("private_invite_link", "")).strip()
+        consent_ids = config.get("invitation_consent_user_ids", [])
+        if not group_id or not invite_url or not isinstance(consent_ids, list):
+            raise RuntimeError("گروه مقصد، لینک دعوت یا فهرست رضایت تنظیم نشده است.")
+        consent_set = {str(item) for item in consent_ids}
+        target_group = await client.get_entity(int(group_id))
+        group_kind = target_group.__class__.__name__.lower()
+        if not (group_kind == "chat" or bool(getattr(target_group, "megagroup", False))):
+            raise ValueError("مقصد ذخیره‌شده گروه یا سوپرگروه نیست.")
+        async for dialog in client.iter_dialogs():
+            if asyncio.current_task().cancelling():
+                break
+            person = getattr(dialog, "entity", None)
+            if person is None:
+                continue
+            person_kind = person.__class__.__name__.lower()
+            user_id = str(getattr(person, "id", ""))
+            if person_kind != "user" or not user_id or user_id not in consent_set:
+                continue
+            if bool(getattr(person, "bot", False)) or bool(getattr(person, "is_self", False)):
+                continue
+            private_invite_stats["checked"] += 1
+            try:
+                input_user = splus_types.InputUser(user_id=int(user_id), access_hash=int(getattr(person, "access_hash")))
+                if group_kind == "chat":
+                    await client(splus_functions.messages.AddChatUserRequest(
+                        chat_id=int(getattr(target_group, "id")), user_id=input_user, fwd_limit=0
+                    ))
+                else:
+                    await client(splus_functions.channels.InviteToChannelRequest(
+                        channel=target_group, users=[input_user]
+                    ))
+                private_invite_stats["added"] += 1
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.info("Direct invite failed for consented user %s; trying invite link.", user_id, exc_info=True)
+                try:
+                    await client.send_message(person, "🔗 امکان افزودن مستقیم فراهم نشد؛ برای پیوستن به گروه از این لینک استفاده کن:\n" + invite_url)
+                    private_invite_stats["links_sent"] += 1
+                except Exception:
+                    private_invite_stats["failed"] += 1
+                    logging.warning("Could not send fallback invite link to consented user %s.", user_id, exc_info=True)
+            if private_invite_stats["checked"] % 20 == 0:
+                await asyncio.sleep(5)
+            else:
+                await asyncio.sleep(2)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logging.exception("Consent-based private invite operation failed.")
+        private_invite_stats["failed"] += 1
+    finally:
+        private_invite_stats["running"] = False
+        try:
+            await client.send_message("me", "✅ عملیات دعوت پایان یافت.\n"
+                f"بررسی‌شده: {private_invite_stats['checked']}\n"
+                f"اضافه‌شده: {private_invite_stats['added']}\n"
+                f"لینک ارسال‌شده: {private_invite_stats['links_sent']}\n"
+                f"ناموفق: {private_invite_stats['failed']}")
+        except Exception:
+            logging.info("Private invite operation finished: %s", private_invite_stats)
+
+
 async def _bulk_execute_operation(operation, targets):
     global _bulk_operation_task
     done = 0
@@ -1290,14 +1367,36 @@ async def on_message(client, event):
         is_outgoing = bool(getattr(event, "out", False))
         feature_text = text[len(prefix):].strip() if text.startswith(prefix) else text
 
-        # Auto-send the group link only when a person explicitly asks for it in an existing private chat.
-        if not is_outgoing and incoming_private and text and config.get("private_invite_auto_reply", False):
-            normalized_request = " ".join(text.replace("\u200c", " ").replace("\u200d", " ").replace("\u00a0", " ").split()).lower()
-            invite_intents = ("لینک گروه", "لینک کانال", "لینک عضویت", "لینک دعوت", "دعوت به گروه", "دعوت به کانال", "لینک رو بفرست", "لینک را بفرست")
-            invite_url = str(config.get("private_invite_link", "")).strip()
-            if invite_url and any(phrase in normalized_request for phrase in invite_intents):
-                await event.reply("🔗 لینک عضویت در گروه/کانال:\n" + invite_url)
+        # Explicit opt-in is recorded only when the user sends the consent phrase in their own private chat.
+        if not is_outgoing and incoming_private and text:
+            consent_text = " ".join(text.replace("\u200c", " ").replace("\u200d", " ").replace("\u00a0", " ").split()).strip()
+            sender_id = getattr(event, "sender_id", None)
+            if sender_id is None:
+                sender = getattr(event, "sender", None)
+                sender_id = getattr(sender, "id", None) if sender is not None else None
+            if sender_id is not None and consent_text == "موافقم دعوت کن":
+                consent_ids = config.setdefault("invitation_consent_user_ids", [])
+                if not isinstance(consent_ids, list):
+                    consent_ids = []
+                    config["invitation_consent_user_ids"] = consent_ids
+                if str(sender_id) not in {str(item) for item in consent_ids}:
+                    consent_ids.append(str(sender_id))
+                    save_config()
+                await event.reply("✅ رضایت دعوت ثبت شد. اگر مدیر عملیات دعوت را فعال کند، دعوت برایت انجام می‌شود.")
                 return
+            if sender_id is not None and consent_text == "لغو رضایت دعوت":
+                consent_ids = config.get("invitation_consent_user_ids", [])
+                if isinstance(consent_ids, list):
+                    config["invitation_consent_user_ids"] = [str(item) for item in consent_ids if str(item) != str(sender_id)]
+                    save_config()
+                await event.reply("✅ رضایت دعوتت لغو شد.")
+                return
+            if config.get("private_invite_auto_reply", False):
+                invite_intents = ("لینک گروه", "لینک کانال", "لینک عضویت", "لینک دعوت", "دعوت به گروه", "دعوت به کانال", "لینک رو بفرست", "لینک را بفرست")
+                invite_url = str(config.get("private_invite_link", "")).strip()
+                if invite_url and any(phrase in consent_text.lower() for phrase in invite_intents):
+                    await event.reply("🔗 لینک عضویت در گروه/کانال:\n" + invite_url)
+                    return
 
 
         # Queue reactions before any moderation/protection handler can return.
@@ -1423,20 +1522,51 @@ async def on_message(client, event):
                 await event.reply("✅ لینک دعوت ذخیره شد. حالا با .دعوت همه پیوی ها پاسخ خودکار را فعال کن.")
                 return
 
+            if normalized_command == "تنظیم گروه دعوت":
+                if incoming_private or chat_id is None:
+                    await event.reply("❌ این دستور را داخل همان گروه مقصد بفرست.")
+                    return
+                try:
+                    destination = await event.get_chat()
+                    kind = destination.__class__.__name__.lower()
+                    if not (kind == "chat" or bool(getattr(destination, "megagroup", False)) or bool(getattr(destination, "is_group", False))):
+                        await event.reply("❌ مقصد باید گروه یا سوپرگروه باشد.")
+                        return
+                    config["private_invite_group_id"] = str(chat_id)
+                    save_config()
+                    await event.reply("✅ این گروه به‌عنوان مقصد دعوت ثبت شد.")
+                except Exception as exc:
+                    await event.reply(f"❌ ثبت گروه ناموفق بود: {exc}")
+                return
+
             if normalized_command == "دعوت همه پیوی ها":
+                global private_invite_task
                 invite_url = str(config.get("private_invite_link", "")).strip()
-                if not invite_url:
-                    await event.reply("ابتدا لینک واقعی گروه یا کانال را با دستور .تنظیم لینک دعوت لینک ثبت کن.")
+                group_id = str(config.get("private_invite_group_id", "")).strip()
+                if not invite_url or not group_id:
+                    await event.reply("ابتدا لینک را با .تنظیم لینک دعوت <لینک> ثبت کن و سپس داخل گروه مقصد .تنظیم گروه دعوت را بفرست.")
+                    return
+                if private_invite_task is not None and not private_invite_task.done():
+                    await event.reply("⏳ عملیات دعوت از قبل در حال اجراست.")
                     return
                 config["private_invite_auto_reply"] = True
                 save_config()
-                await event.reply("✅ پاسخ خودکار دعوت فعال شد. از این به بعد فقط وقتی یکی از کاربرانِ پیوی‌های موجود صریحاً لینک گروه/کانال را بخواهد، لینک برایش ارسال می‌شود؛ برای دیگران پیام خودکار فرستاده نمی‌شود.")
+                private_invite_task = _spawn_task(_run_consented_private_invites())
+                await event.reply("✅ عملیات خودکار شروع شد؛ فقط افرادی که در پیوی عبارت «موافقم دعوت کن» را فرستاده‌اند بررسی می‌شوند. اگر افزودن مستقیم ناموفق باشد، لینک برای همان فرد ارسال می‌شود.")
+                return
+
+            if normalized_command == "وضعیت دعوت":
+                state = "در حال اجرا" if private_invite_task is not None and not private_invite_task.done() else "متوقف"
+                await event.reply(f"📊 وضعیت دعوت: {state}\nبررسی‌شده: {private_invite_stats['checked']}\nاضافه‌شده: {private_invite_stats['added']}\nلینک ارسال‌شده: {private_invite_stats['links_sent']}\nناموفق: {private_invite_stats['failed']}")
                 return
 
             if normalized_command == "لغو دعوت خودکار":
+                if private_invite_task is not None and not private_invite_task.done():
+                    private_invite_task.cancel()
+                    await asyncio.gather(private_invite_task, return_exceptions=True)
                 config["private_invite_auto_reply"] = False
                 save_config()
-                await event.reply("⏹ پاسخ خودکار لینک دعوت غیرفعال شد.")
+                await event.reply("⏹ عملیات دعوت و پاسخ خودکار لینک متوقف شد.")
                 return
 
             # Bulk dialog management: preview first, then explicit confirmation.
