@@ -1199,20 +1199,50 @@ async def _bulk_collect_dialogs(operation):
     return targets
 
 
-def _invite_destination_kind(entity):
-    """Recognize basic groups, supergroups, and broadcast channels."""
-    name = entity.__class__.__name__.lower()
-    if name in ("chat", "chatforbidden") or bool(getattr(entity, "is_group", False)):
-        return "group"
-    if name in ("channel", "channelforbidden"):
-        if bool(getattr(entity, "megagroup", False)):
+def _invite_destination_kind(entity, event=None):
+    """Recognize destination using both resolved entity and SPlusPy event metadata."""
+    candidates = [entity]
+    if event is not None:
+        candidates.extend([
+            getattr(event, "chat", None),
+            getattr(event, "peer", None),
+            getattr(event, "peer_id", None),
+        ])
+
+    for candidate in candidates:
+        if candidate is None:
+            continue
+        name = candidate.__class__.__name__.lower()
+        kind = str(
+            getattr(candidate, "type", None)
+            or getattr(candidate, "chat_type", None)
+            or getattr(candidate, "peer_type", None)
+            or ""
+        ).lower()
+        if name in ("chat", "chatforbidden") or "group" in kind or "supergroup" in kind:
             return "group"
-        if bool(getattr(entity, "broadcast", False)):
+        if name in ("channel", "channelforbidden"):
+            if bool(getattr(candidate, "megagroup", False)):
+                return "group"
+            if bool(getattr(candidate, "broadcast", False)):
+                return "channel"
+        if bool(getattr(candidate, "is_group", False)) or bool(getattr(candidate, "megagroup", False)):
+            return "group"
+        if bool(getattr(candidate, "is_channel", False)) or bool(getattr(candidate, "broadcast", False)):
             return "channel"
-    if bool(getattr(entity, "megagroup", False)):
-        return "group"
-    if bool(getattr(entity, "broadcast", False)):
-        return "channel"
+
+    if event is not None:
+        for attr, result in (("is_group", "group"), ("is_channel", "channel")):
+            flag = getattr(event, attr, None)
+            if callable(flag):
+                try:
+                    flag = flag()
+                except Exception:
+                    flag = None
+            if flag is True:
+                return result
+        if getattr(event, "is_private", None) is False:
+            return "group"
     return None
 
 
@@ -1549,7 +1579,7 @@ async def on_message(client, event):
                     return
                 try:
                     destination = await event.get_chat()
-                    destination_kind = _invite_destination_kind(destination)
+                    destination_kind = _invite_destination_kind(destination, event)
                     if destination_kind is None:
                         await event.reply("❌ این گفتگو گروه، سوپرگروه یا کانال نیست.")
                         return
