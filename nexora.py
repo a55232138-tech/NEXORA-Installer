@@ -1405,11 +1405,11 @@ async def _run_consented_private_invites(target_group, invite_url, destination_k
                 if user_id in {str(item) for item in latest_revoked} or user_id not in {str(item) for item in latest_consents}:
                     continue
                 invitation_text = (
-                    "✨ دعوت‌نامه ویژه NEXORA ✨\\n\\n"
-                    "سلام دوست عزیز! 👋\\n"
-                    "خوشحال می‌شیم در جمع ما کنارمون باشی. برای ورود، کافیه روی لینک زیر بزنی: 👇\\n\\n"
-                    f"🔗 {invite_url}\\n\\n"
-                    "🌟 حضورت باعث خوشحالی ماست.\\n"
+                    "✨ دعوت‌نامه ویژه NEXORA ✨\n\n"
+                    "سلام دوست عزیز! 👋\n"
+                    "خوشحال می‌شیم در جمع ما کنارمون باشی. برای ورود، کافیه روی لینک زیر بزنی: 👇\n\n"
+                    f"🔗 {invite_url}\n\n"
+                    "🌟 حضورت باعث خوشحالی ماست.\n"
                     "اگر تمایلی به دریافت دعوت‌نامه‌های بعدی نداری، همینجا بنویس: «لغو رضایت دعوت»"
                 )
                 await client.send_message(person, invitation_text)
@@ -1432,10 +1432,10 @@ async def _run_consented_private_invites(target_group, invite_url, destination_k
     finally:
         private_invite_stats["running"] = False
         try:
-            await client.send_message("me", "✅ عملیات دعوت پایان یافت.\\n"
-                f"بررسی‌شده: {private_invite_stats['checked']}\\n"
-                f"اضافه‌شده: {private_invite_stats['added']}\\n"
-                f"پیام دعوت ارسال‌شده: {private_invite_stats['links_sent']}\\n"
+            await client.send_message("me", "✅ عملیات دعوت پایان یافت.\n"
+                f"بررسی‌شده: {private_invite_stats['checked']}\n"
+                f"اضافه‌شده: {private_invite_stats['added']}\n"
+                f"پیام دعوت ارسال‌شده: {private_invite_stats['links_sent']}\n"
                 f"ناموفق: {private_invite_stats['failed']}")
         except Exception:
             logging.info("Private invite operation finished: %s", private_invite_stats)
@@ -1898,8 +1898,8 @@ async def on_message(client, event):
                 source = config.get("forward_source_chat_id") or "تنظیم نشده"
                 destination = config.get("forward_destination_chat_id") or "تنظیم نشده"
                 await event.reply(
-                    f"وضعیت فوروارد: {'روشن' if enabled else 'خاموش'}\\n"
-                    f"مبدأ: {source}\\nمقصد: {destination}"
+                    f"وضعیت فوروارد: {'روشن' if enabled else 'خاموش'}\n"
+                    f"مبدأ: {source}\nمقصد: {destination}"
                 )
                 return
             if command_text.replace("‌", " ").strip() in ("پروفایل کپی", "کپی پروفایل"):
