@@ -1254,7 +1254,7 @@ def _invite_destination_kind(entity, event=None):
 
 
 async def _create_private_invite_link(destination, event=None):
-    """Resolve the typed peer carried by SPlusPy's event before using cached IDs."""
+    """Resolve a complete entity first, then convert it to InputPeer for invite export."""
     request_type = getattr(splus_functions.messages, "ExportChatInviteRequest", None)
     if request_type is None:
         raise RuntimeError("API ساخت لینک دعوت در نسخه فعلی SPlusPy در دسترس نیست.")
@@ -1262,55 +1262,81 @@ async def _create_private_invite_link(destination, event=None):
     message = getattr(event, "message", None) if event is not None else None
     candidates = []
     if event is not None:
-        # SPlusPy EventCommon stores the original typed Peer here. This is more
-        # reliable than chat_id, which may not have an entity-cache entry.
-        candidates.extend([
-            getattr(event, "_input_chat", None),
-            getattr(event, "input_chat", None),
-            getattr(event, "_chat_peer", None),
-            getattr(message, "peer_id", None) if message is not None else None,
-            getattr(event, "peer_id", None),
-        ])
-    candidates.extend([destination, getattr(event, "chat_id", None) if event is not None else None])
+        # Prefer the event's already-resolved input chat/entity when available.
+        for attr in ("input_chat", "_input_chat", "_chat_peer", "peer_id"):
+            try:
+                value = getattr(event, attr, None)
+            except Exception:
+                value = None
+            if value is not None:
+                candidates.append(value)
+        if message is not None:
+            for attr in ("input_chat", "peer_id"):
+                try:
+                    value = getattr(message, attr, None)
+                except Exception:
+                    value = None
+                if value is not None:
+                    candidates.append(value)
+    if destination is not None:
+        candidates.append(destination)
+    if event is not None:
+        chat_id = getattr(event, "chat_id", None)
+        if chat_id is not None:
+            candidates.append(chat_id)
 
-    input_peer = None
     get_input_entity = getattr(client, "get_input_entity", None)
+    get_entity = getattr(client, "get_entity", None)
     if not callable(get_input_entity):
         raise RuntimeError("متد get_input_entity در کلاینت SPlusPy موجود نیست.")
 
-    seen = set()
+    input_peer = None
     resolution_errors = []
+    seen = set()
     for candidate in candidates:
-        if candidate is None or id(candidate) in seen:
+        if candidate is None:
             continue
-        seen.add(id(candidate))
+        marker = (type(candidate).__name__, repr(candidate))
+        if marker in seen:
+            continue
+        seen.add(marker)
+
+        # First, accept an InputPeer or a complete entity directly.
         try:
             resolved = await _maybe_await(get_input_entity(candidate))
             if resolved is not None:
                 input_peer = resolved
-                logging.info(
-                    "Invite destination resolved from %s as %s",
-                    type(candidate).__name__, type(input_peer).__name__
-                )
+                logging.info("Invite peer resolved directly from %s", type(candidate).__name__)
                 break
         except Exception as exc:
-            resolution_errors.append(f"{type(candidate).__name__}: {exc}")
-            logging.debug(
-                "Could not resolve invite destination candidate %s",
-                type(candidate).__name__, exc_info=True
-            )
+            resolution_errors.append(f"{type(candidate).__name__}/input: {exc}")
+
+        # A Chat/Channel returned by get_chat may be partial or lack cached
+        # access data. Force a full entity lookup, then convert that entity.
+        if callable(get_entity):
+            try:
+                full_entity = await _maybe_await(get_entity(candidate))
+                if full_entity is not None:
+                    resolved = await _maybe_await(get_input_entity(full_entity))
+                    if resolved is not None:
+                        input_peer = resolved
+                        logging.info(
+                            "Invite peer resolved via full entity lookup: %s -> %s",
+                            type(candidate).__name__, type(input_peer).__name__
+                        )
+                        break
+            except Exception as exc:
+                resolution_errors.append(f"{type(candidate).__name__}/entity: {exc}")
 
     if input_peer is None:
-        detail = " | ".join(resolution_errors[-3:]) or "هیچ Peer معتبری در رویداد وجود نداشت."
-        raise RuntimeError(f"Peer مقصد از رویداد یا کش گفتگو پیدا نشد: {detail}")
+        detail = " | ".join(resolution_errors[-4:]) or "هیچ مقصد قابل‌تبدیلی در رویداد پیدا نشد."
+        raise RuntimeError(f"تبدیل مقصد به InputPeer ناموفق بود: {detail}")
 
     try:
         request = request_type(peer=input_peer)
         result = await client(request)
     except Exception as exc:
-        raise RuntimeError(
-            f"ساخت لینک برای مقصد {type(input_peer).__name__} ناموفق بود: {exc}"
-        ) from exc
+        raise RuntimeError(f"ساخت لینک با مقصد resolve‌شده ({type(input_peer).__name__}) ناموفق بود: {exc}") from exc
 
     link = getattr(result, "link", None)
     if not isinstance(link, str) or not link.startswith(("https://", "http://")):
