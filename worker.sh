@@ -69,6 +69,7 @@ case "${1:-status}" in
 
     for ((i=0; i<START_TIMEOUT; i++)); do
       if is_ready "$pid"; then
+        command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock >/dev/null 2>&1 || true
         echo "Worker با موفقیت احراز هویت شد و آماده است. PID: $pid"
         echo "گزارش: $LOG_FILE"
         exit 0
@@ -112,6 +113,7 @@ case "${1:-status}" in
         echo "Worker روشن نبود."
       fi
       rm -f "$READY_FILE" "${READY_FILE}.tmp" "$PID_FILE"
+      command -v termux-wake-unlock >/dev/null 2>&1 && termux-wake-unlock >/dev/null 2>&1 || true
     else
       echo "Worker خاموش نیست یا PID ثبت نشده است."
     fi
