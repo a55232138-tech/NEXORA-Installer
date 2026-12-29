@@ -1296,8 +1296,7 @@ async def on_message(client, event):
             invite_intents = ("لینک گروه", "لینک کانال", "لینک عضویت", "لینک دعوت", "دعوت به گروه", "دعوت به کانال", "لینک رو بفرست", "لینک را بفرست")
             invite_url = str(config.get("private_invite_link", "")).strip()
             if invite_url and any(phrase in normalized_request for phrase in invite_intents):
-                await event.reply("🔗 لینک عضویت در گروه/کانال:
-" + invite_url)
+                await event.reply("🔗 لینک عضویت در گروه/کانال:\n" + invite_url)
                 return
 
 
