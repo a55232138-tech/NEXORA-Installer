@@ -1499,7 +1499,7 @@ async def on_message(client, event):
                 _bulk_pending_operation = ("invite_selected_users", selected)
                 await event.reply(
                     f"📨 پیش‌نمایش دعوت به «{getattr(target_entity, 'title', 'گروه')}»\\n"
-                    f"تعداد افراد رضایت‌داده و قابل‌شناسایی: {len(selected)} نفر\\n"
+                    f"تعداد افراد رضایت‌داده و قابل‌شناسایی: {len(selected)} نفر\n"
                     "افراد فاقد رضایت کاملاً حذف شده‌اند. برای اجرا .انجام عملیات و برای انصراف .لغو عملیات"
                 )
                 return
