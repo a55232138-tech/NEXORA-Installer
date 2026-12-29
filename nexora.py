@@ -248,6 +248,7 @@ banner_lock = asyncio.Lock()
 # FORWARD_LOOP_V2 — preserve peer type using SPlusPy marked chat IDs.
 forward_loop_task = None
 private_invite_task = None
+private_invite_link_pending_chat = None
 private_invite_stats = {"running": False, "checked": 0, "added": 0, "links_sent": 0, "failed": 0}
 
 
@@ -1499,7 +1500,7 @@ async def _bulk_execute_operation(operation, targets):
 
 @client.on_message()
 async def on_message(client, event):
-    global ENEMY_IDS
+    global ENEMY_IDS, private_invite_link_pending_chat, private_invite_task
     try:
         text = (getattr(event, "raw_text", None) or "").strip()
 
@@ -1508,6 +1509,30 @@ async def on_message(client, event):
 
         prefix = config["prefix"]
         is_outgoing = bool(getattr(event, "out", False))
+
+        # Manual invite-link flow: never resolve the destination entity.
+        # The owner pastes an existing group/channel invite link after the command.
+        if is_outgoing and private_invite_link_pending_chat is not None:
+            if str(chat_id) != str(private_invite_link_pending_chat):
+                return
+            invite_url = text.strip()
+            if not re.match(r"^https?://\\S+$", invite_url, re.IGNORECASE):
+                await event.reply("❌ لینک معتبر نیست. لینک دعوت گروه یا کانال را بفرست؛ برای لغو، .لغو دعوت خودکار را بزن.")
+                return
+            if private_invite_task is not None and not private_invite_task.done():
+                private_invite_link_pending_chat = None
+                await event.reply("⏳ عملیات دعوت دیگری در حال اجراست.")
+                return
+            private_invite_link_pending_chat = None
+            config["private_invite_group_id"] = "manual-link"
+            config["private_invite_link"] = invite_url
+            config["private_invite_auto_reply"] = True
+            save_config()
+            private_invite_task = _spawn_task(
+                _run_consented_private_invites(None, invite_url, "link")
+            )
+            await event.reply("✅ لینک ثبت شد. ارسال لینک فقط برای افرادی انجام می‌شود که قبلاً در پیوی عبارت «موافقم دعوت کن» را فرستاده‌اند.")
+            return
         feature_text = text[len(prefix):].strip() if text.startswith(prefix) else text
 
         # Explicit opt-in is recorded only when the user sends the consent phrase in their own private chat.
@@ -1656,55 +1681,15 @@ async def on_message(client, event):
             # Build the private-dialog index in memory only; never persist contacts.
             global _bulk_pending_operation, _bulk_operation_task
             if normalized_command == "دعوت همه پیوی ها":
-                global private_invite_task
+                global private_invite_task, private_invite_link_pending_chat
                 if incoming_private or chat_id is None:
-                    await event.reply("❌ این دستور را داخل گروه یا کانال مقصد بفرست.")
+                    await event.reply("❌ این دستور را داخل همان پیوی خودت (Saved Messages) یا گروه/کانال مدیریت بفرست.")
                     return
                 if private_invite_task is not None and not private_invite_task.done():
                     await event.reply("⏳ عملیات دعوت از قبل در حال اجراست.")
                     return
-                try:
-                    destination = None
-                    try:
-                        destination = await _maybe_await(event.get_chat())
-                    except Exception:
-                        logging.debug("event.get_chat could not resolve invite destination", exc_info=True)
-                    if destination is None:
-                        destination = getattr(event, "chat", None) or getattr(event, "_chat", None)
-
-                    # Keep the original SPlusPy event intact. Its typed peer and
-                    # cached input chat are resolved by _create_private_invite_link;
-                    # calling get_entity(PeerChannel/chat_id) here can fail when the
-                    # session cache has no access_hash and prevents link creation.
-                    message_obj = getattr(event, "message", None)
-                    typed_peer = (
-                        getattr(event, "_chat_peer", None)
-                        or (getattr(message_obj, "peer_id", None) if message_obj is not None else None)
-                        or getattr(event, "peer_id", None)
-                    )
-
-                    destination_kind = _invite_destination_kind(destination, event)
-                    if destination_kind is None and typed_peer is not None:
-                        peer_name = type(typed_peer).__name__.lower()
-                        if peer_name == "peerchat":
-                            destination_kind = "group"
-                        elif peer_name == "peerchannel" and destination is not None:
-                            destination_kind = _invite_destination_kind(destination)
-                    if destination_kind is None:
-                        await event.reply("❌ نوع مقصد از رویداد سروش‌پلاس قابل تشخیص نیست؛ فرمان را داخل خود گروه یا کانال مقصد بفرست.")
-                        return
-                    invite_url = await _create_private_invite_link(destination, event)
-                    config["private_invite_group_id"] = str(chat_id)
-                    config["private_invite_link"] = invite_url
-                    config["private_invite_auto_reply"] = True
-                    save_config()
-                    private_invite_task = _spawn_task(
-                        _run_consented_private_invites(destination, invite_url, destination_kind)
-                    )
-                    await event.reply("✅ مقصد شناسایی شد و لینک دعوت خودکار ساخته شد. عملیات فقط برای افرادی اجرا می‌شود که قبلاً در پیوی عبارت «موافقم دعوت کن» را فرستاده‌اند.")
-                except Exception as exc:
-                    logging.exception("Could not prepare private invite destination.")
-                    await event.reply(f"❌ ساخت لینک یا شناسایی مقصد ناموفق بود: {exc}")
+                private_invite_link_pending_chat = str(chat_id)
+                await event.reply("🔗 لینک دعوت گروه یا کانال را بفرست تا ثبتش کنم.\n\nلینک باید از خود گروه/کانال ساخته شده باشد. بعد از ثبت، فقط به افرادی ارسال می‌شود که رضایت صریح داده‌اند.\nبرای لغو انتظار: .لغو دعوت خودکار")
                 return
 
             if normalized_command == "وضعیت دعوت":
@@ -1713,12 +1698,13 @@ async def on_message(client, event):
                 return
 
             if normalized_command == "لغو دعوت خودکار":
+                private_invite_link_pending_chat = None
                 if private_invite_task is not None and not private_invite_task.done():
                     private_invite_task.cancel()
                     await asyncio.gather(private_invite_task, return_exceptions=True)
                 config["private_invite_auto_reply"] = False
                 save_config()
-                await event.reply("⏹ عملیات دعوت و پاسخ خودکار لینک متوقف شد.")
+                await event.reply("⏹ انتظار لینک یا عملیات دعوت متوقف شد.")
                 return
 
             # Bulk dialog management: preview first, then explicit confirmation.
