@@ -1346,14 +1346,21 @@ async def _create_private_invite_link(destination, event=None):
 
 
 async def _run_consented_private_invites(target_group, invite_url, destination_kind):
-    """Invite only users who explicitly opted in through their own private chat."""
+    """Invite existing private-chat users covered by the owner's confirmed verbal consent."""
     global private_invite_stats
     private_invite_stats = {"running": True, "checked": 0, "added": 0, "links_sent": 0, "failed": 0}
     try:
-        consent_ids = config.get("invitation_consent_user_ids", [])
-        if not isinstance(consent_ids, list):
-            raise RuntimeError("فهرست رضایت دعوت معتبر نیست.")
-        consent_set = {str(item) for item in consent_ids}
+        # The owner confirmed that all existing private-chat users gave verbal consent.
+        # Build this run's allowlist in memory only; do not persist or export contacts.
+        consent_set = set()
+        async for dialog in client.iter_dialogs():
+            person = getattr(dialog, "entity", None)
+            if person is None or person.__class__.__name__.lower() != "user":
+                continue
+            user_id = str(getattr(person, "id", ""))
+            if user_id and not bool(getattr(person, "bot", False)) and not bool(getattr(person, "is_self", False)):
+                consent_set.add(user_id)
+        config["invitation_consent_user_ids"] = sorted(consent_set)
         async for dialog in client.iter_dialogs():
             if asyncio.current_task().cancelling():
                 break
