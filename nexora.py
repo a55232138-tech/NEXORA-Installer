@@ -1544,7 +1544,7 @@ async def on_message(client, event):
             private_invite_task = _spawn_task(
                 _run_consented_private_invites(None, invite_url, "link")
             )
-            await event.reply("✅ لینک ثبت شد. ارسال لینک فقط برای افرادی انجام می‌شود که قبلاً در پیوی عبارت «موافقم دعوت کن» را فرستاده‌اند.")
+            await event.reply("✅ لینک ثبت شد. عملیات دعوت برای کاربران پیوی موجود آغاز شد؛ افرادی که دعوت را لغو کرده‌اند مستثنا هستند.")
             return
         feature_text = text[len(prefix):].strip() if text.startswith(prefix) else text
 
