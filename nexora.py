@@ -1224,7 +1224,9 @@ async def _run_consented_private_invites():
                 continue
             person_kind = person.__class__.__name__.lower()
             user_id = str(getattr(person, "id", ""))
-            if person_kind != "user" or not user_id or user_id not in consent_set:
+            current_consents = config.get("invitation_consent_user_ids", [])
+            current_consent_set = {str(item) for item in current_consents} if isinstance(current_consents, list) else set()
+            if person_kind != "user" or not user_id or user_id not in consent_set or user_id not in current_consent_set:
                 continue
             if bool(getattr(person, "bot", False)) or bool(getattr(person, "is_self", False)):
                 continue
@@ -1519,7 +1521,7 @@ async def on_message(client, event):
                     return
                 config["private_invite_link"] = invite_url
                 save_config()
-                await event.reply("✅ لینک دعوت ذخیره شد. حالا با .دعوت همه پیوی ها پاسخ خودکار را فعال کن.")
+                await event.reply("✅ لینک ذخیره شد. حالا داخل گروه مقصد .تنظیم گروه دعوت را بفرست.")
                 return
 
             if normalized_command == "تنظیم گروه دعوت":
