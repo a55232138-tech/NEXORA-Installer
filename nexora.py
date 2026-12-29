@@ -1200,13 +1200,17 @@ async def _bulk_collect_dialogs(operation):
 
 
 def _invite_destination_kind(entity, event=None):
-    """Recognize destination using both resolved entity and SPlusPy event metadata."""
+    """Recognize group/channel from resolved entity and SPlusPy's typed event peer."""
     candidates = [entity]
     if event is not None:
+        message = getattr(event, "message", None)
         candidates.extend([
             getattr(event, "chat", None),
+            getattr(event, "_chat", None),
+            getattr(event, "_chat_peer", None),
             getattr(event, "peer", None),
             getattr(event, "peer_id", None),
+            getattr(message, "peer_id", None) if message is not None else None,
         ])
 
     for candidate in candidates:
@@ -1219,13 +1223,16 @@ def _invite_destination_kind(entity, event=None):
             or getattr(candidate, "peer_type", None)
             or ""
         ).lower()
-        if name in ("chat", "chatforbidden") or "group" in kind or "supergroup" in kind:
+        if name in ("chat", "chatforbidden", "peerchat") or "group" in kind or "supergroup" in kind:
             return "group"
         if name in ("channel", "channelforbidden"):
             if bool(getattr(candidate, "megagroup", False)):
                 return "group"
             if bool(getattr(candidate, "broadcast", False)):
                 return "channel"
+        if name == "peerchannel":
+            # Resolve the full Channel below when metadata is not already available.
+            continue
         if bool(getattr(candidate, "is_group", False)) or bool(getattr(candidate, "megagroup", False)):
             return "group"
         if bool(getattr(candidate, "is_channel", False)) or bool(getattr(candidate, "broadcast", False)):
@@ -1247,55 +1254,64 @@ def _invite_destination_kind(entity, event=None):
 
 
 async def _create_private_invite_link(destination, event=None):
-    """Resolve a real InputPeer using the event first, then the client entity cache."""
+    """Resolve the typed peer carried by SPlusPy's event before using cached IDs."""
     request_type = getattr(splus_functions.messages, "ExportChatInviteRequest", None)
     if request_type is None:
         raise RuntimeError("API ساخت لینک دعوت در نسخه فعلی SPlusPy در دسترس نیست.")
 
-    input_peer = None
+    message = getattr(event, "message", None) if event is not None else None
+    candidates = []
     if event is not None:
-        for method_name in ("get_input_chat", "get_input_peer"):
-            method = getattr(event, method_name, None)
-            if callable(method):
-                try:
-                    candidate = method()
-                    if inspect.isawaitable(candidate):
-                        candidate = await candidate
-                    if candidate is not None:
-                        input_peer = candidate
-                        break
-                except Exception:
-                    logging.debug("Event %s could not resolve input peer", method_name, exc_info=True)
-        if input_peer is None:
-            for attr in ("input_chat", "input_peer"):
-                candidate = getattr(event, attr, None)
-                if candidate is not None:
-                    input_peer = candidate
-                    break
+        # SPlusPy EventCommon stores the original typed Peer here. This is more
+        # reliable than chat_id, which may not have an entity-cache entry.
+        candidates.extend([
+            getattr(event, "_input_chat", None),
+            getattr(event, "input_chat", None),
+            getattr(event, "_chat_peer", None),
+            getattr(message, "peer_id", None) if message is not None else None,
+            getattr(event, "peer_id", None),
+        ])
+    candidates.extend([destination, getattr(event, "chat_id", None) if event is not None else None])
+
+    input_peer = None
+    get_input_entity = getattr(client, "get_input_entity", None)
+    if not callable(get_input_entity):
+        raise RuntimeError("متد get_input_entity در کلاینت SPlusPy موجود نیست.")
+
+    seen = set()
+    resolution_errors = []
+    for candidate in candidates:
+        if candidate is None or id(candidate) in seen:
+            continue
+        seen.add(id(candidate))
+        try:
+            resolved = await _maybe_await(get_input_entity(candidate))
+            if resolved is not None:
+                input_peer = resolved
+                logging.info(
+                    "Invite destination resolved from %s as %s",
+                    type(candidate).__name__, type(input_peer).__name__
+                )
+                break
+        except Exception as exc:
+            resolution_errors.append(f"{type(candidate).__name__}: {exc}")
+            logging.debug(
+                "Could not resolve invite destination candidate %s",
+                type(candidate).__name__, exc_info=True
+            )
 
     if input_peer is None:
-        get_input_entity = getattr(client, "get_input_entity", None)
-        if callable(get_input_entity):
-            for candidate in (destination, getattr(event, "chat_id", None) if event is not None else None):
-                if candidate is None:
-                    continue
-                try:
-                    resolved = get_input_entity(candidate)
-                    if inspect.isawaitable(resolved):
-                        resolved = await resolved
-                    if resolved is not None:
-                        input_peer = resolved
-                        break
-                except Exception:
-                    logging.debug("Could not resolve destination candidate %r", candidate, exc_info=True)
+        detail = " | ".join(resolution_errors[-3:]) or "هیچ Peer معتبری در رویداد وجود نداشت."
+        raise RuntimeError(f"Peer مقصد از رویداد یا کش گفتگو پیدا نشد: {detail}")
 
-    if input_peer is None:
-        raise RuntimeError("InputPeer مقصد از رویداد یا شناسه گفتگو به دست نیامد؛ لطفاً مطمئن شو سلف عضو گروه و ادمین دارای مجوز دعوت است.")
     try:
         request = request_type(peer=input_peer)
+        result = await client(request)
     except Exception as exc:
-        raise RuntimeError(f"ساخت درخواست لینک با InputPeer ناموفق بود ({type(input_peer).__name__}): {exc}") from exc
-    result = await client(request)
+        raise RuntimeError(
+            f"ساخت لینک برای مقصد {type(input_peer).__name__} ناموفق بود: {exc}"
+        ) from exc
+
     link = getattr(result, "link", None)
     if not isinstance(link, str) or not link.startswith(("https://", "http://")):
         raise RuntimeError("سرور لینک دعوت معتبری برنگرداند.")
