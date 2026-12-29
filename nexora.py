@@ -1352,13 +1352,14 @@ async def _run_consented_private_invites(target_group, invite_url, destination_k
     try:
         # The owner confirmed that all existing private-chat users gave verbal consent.
         # Build this run's allowlist in memory only; do not persist or export contacts.
+        revoked_ids = {str(item) for item in config.get("invitation_revoked_user_ids", [])}
         consent_set = set()
         async for dialog in client.iter_dialogs():
             person = getattr(dialog, "entity", None)
             if person is None or person.__class__.__name__.lower() != "user":
                 continue
             user_id = str(getattr(person, "id", ""))
-            if user_id and not bool(getattr(person, "bot", False)) and not bool(getattr(person, "is_self", False)):
+            if user_id and user_id not in revoked_ids and not bool(getattr(person, "bot", False)) and not bool(getattr(person, "is_self", False)):
                 consent_set.add(user_id)
         config["invitation_consent_user_ids"] = sorted(consent_set)
         async for dialog in client.iter_dialogs():
@@ -1559,16 +1560,25 @@ async def on_message(client, event):
                 if not isinstance(consent_ids, list):
                     consent_ids = []
                     config["invitation_consent_user_ids"] = consent_ids
+                revoked_ids = config.get("invitation_revoked_user_ids", [])
+                if isinstance(revoked_ids, list):
+                    config["invitation_revoked_user_ids"] = [str(item) for item in revoked_ids if str(item) != str(sender_id)]
                 if str(sender_id) not in {str(item) for item in consent_ids}:
                     consent_ids.append(str(sender_id))
-                    save_config()
+                save_config()
                 await event.reply("✅ رضایت دعوت ثبت شد. اگر مدیر عملیات دعوت را فعال کند، دعوت برایت انجام می‌شود.")
                 return
             if sender_id is not None and consent_text == "لغو رضایت دعوت":
                 consent_ids = config.get("invitation_consent_user_ids", [])
                 if isinstance(consent_ids, list):
                     config["invitation_consent_user_ids"] = [str(item) for item in consent_ids if str(item) != str(sender_id)]
-                    save_config()
+                revoked_ids = config.setdefault("invitation_revoked_user_ids", [])
+                if not isinstance(revoked_ids, list):
+                    revoked_ids = []
+                    config["invitation_revoked_user_ids"] = revoked_ids
+                if str(sender_id) not in {str(item) for item in revoked_ids}:
+                    revoked_ids.append(str(sender_id))
+                save_config()
                 await event.reply("✅ رضایت دعوتت لغو شد.")
                 return
             if config.get("private_invite_auto_reply", False):
@@ -1700,7 +1710,7 @@ async def on_message(client, event):
                     await event.reply("⏳ عملیات دعوت از قبل در حال اجراست.")
                     return
                 private_invite_link_pending_chat = str(chat_id)
-                await event.reply("🔗 لینک دعوت گروه یا کانال را بفرست تا ثبتش کنم.\n\nلینک باید از خود گروه/کانال ساخته شده باشد. بعد از ثبت، فقط به افرادی ارسال می‌شود که رضایت صریح داده‌اند.\nبرای لغو انتظار: .لغو دعوت خودکار")
+                await event.reply("🔗 لینک دعوت گروه یا کانال را بفرست تا ثبتش کنم.\n\nلینک باید از خود گروه/کانال ساخته شده باشد. طبق تأیید مدیر، کاربران پیوی موجود دعوت می‌شوند؛ افرادی که رضایتشان را لغو کرده‌اند مستثنا هستند.\nبرای لغو انتظار: .لغو دعوت خودکار")
                 return
 
             if normalized_command == "وضعیت دعوت":
