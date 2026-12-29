@@ -7,7 +7,7 @@ LICENSE_FILE = BASE / "license.json"
 DEVICE_FILE = BASE / "device_id.json"
 SUPABASE_URL = "https://iqiindejenmaiofadxtz.supabase.co"
 SUPABASE_PUBLISHABLE_KEY = "sb_publishable_3Uw0rjL_zw6DDyEPD512Ww_FkVBhkMn"
-TIMEOUT_SECONDS = 18
+TIMEOUT_SECONDS = 30
 
 
 def _atomic_json(path, data):
@@ -53,8 +53,8 @@ def _rpc(name, payload):
     )
 
     last_error = None
-    # Retry one time for transient TLS/network interruptions only.
-    for attempt in range(2):
+    # Retry transient TLS/network interruptions with bounded backoff.
+    for attempt in range(3):
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as response:
                 result = json.loads(response.read(65536).decode())
@@ -66,9 +66,9 @@ def _rpc(name, payload):
             raise
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             last_error = exc
-            if attempt == 0:
-                print("ارتباط امن با سرور ناپایدار است؛ تلاش مجدد...")
-                time.sleep(1.5)
+            if attempt < 2:
+                print(f"ارتباط امن با سرور ناپایدار است؛ تلاش مجدد {attempt + 1}/2...")
+                time.sleep(2 * (attempt + 1))
 
     raise last_error
 
