@@ -1580,7 +1580,7 @@ async def _bulk_execute_operation(operation, targets):
 
 @client.on_message()
 async def on_message(client, event):
-    global ENEMY_IDS, private_invite_link_pending_chat, private_invite_task
+    global ENEMY_IDS, private_invite_link_pending_chat, private_invite_task, _scheduler_task
     try:
         text = (getattr(event, "raw_text", None) or "").strip()
 
@@ -2142,7 +2142,6 @@ async def on_message(client, event):
                     task_map.clear()
                 reaction_enabled_chats.clear()
                 reaction_locks.clear()
-                global _scheduler_task
                 if _scheduler_task is not None and not _scheduler_task.done():
                     _scheduler_task.cancel()
                     cancelled += 1
