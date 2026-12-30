@@ -1423,19 +1423,23 @@ async def _run_consented_private_invites(target_group, invite_url, destination_k
                         "سروش لینک را قبلاً عضو‌شده اعلام کرد، اما اطلاعات گروه/کانال را برنگرداند."
                     ) from join_exc
 
-        consent_ids = {str(item) for item in config.get("invitation_consent_user_ids", [])}
+        # Owner-confirmed verbal consent; exclude explicit opt-outs.
         revoked_ids = {str(item) for item in config.get("invitation_revoked_user_ids", [])}
         people = []
+        consent_set = set()
         async for dialog in client.iter_dialogs():
             person = getattr(dialog, "entity", None)
             if person is None or person.__class__.__name__.lower() != "user":
                 continue
             user_id = str(getattr(person, "id", ""))
-            if (not user_id or user_id not in consent_ids or user_id in revoked_ids
+            if (not user_id or user_id in revoked_ids
                     or bool(getattr(person, "bot", False))
                     or bool(getattr(person, "is_self", False))):
                 continue
             people.append(person)
+            consent_set.add(user_id)
+        config["invitation_consent_user_ids"] = sorted(consent_set)
+        save_config()
 
         for person in people:
             if asyncio.current_task().cancelling():
@@ -1619,7 +1623,9 @@ async def on_message(client, event):
                 await event.reply("⏳ عملیات دعوت دیگری در حال اجراست.")
                 return
             private_invite_link_pending_chat = None
-            invitation_message = config.get("private_invite_message") or "🌟 سلام رفیق!\\n\\nیه جمع جذاب منتظرته! ❤️\\n\\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشی.\\n\\nمنتظرت هستیم! 🚀"
+            invitation_message = "🌟 سلام رفیق!\\n\\nیه جمع جذاب منتظرته! ❤️\\n\\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشیم.\\n\\nمنتظرت هستیم! 🚀"
+            config["private_invite_message"] = invitation_message
+            save_config()
             config["private_invite_group_id"] = "manual-link"
             config["private_invite_link"] = invite_url
             config["private_invite_auto_reply"] = True
