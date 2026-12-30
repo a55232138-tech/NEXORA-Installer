@@ -827,12 +827,12 @@ PANEL_PAGE2 = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 【 دعوت‌نامه اختصاصی و ارسال با رضایت 】
 .دعوت همه پیوی ها       شروع ساخت دعوت‌نامه برای گروه یا کانال
 .وضعیت دعوت             گزارش روند دعوت و ارسال پیام
-.لغو دعوت خودکار        لغو دریافت لینک یا توقف عملیات
+.لغو متن دعوت          انصراف از مرحله نوشتن متن و لغو دعوت\n.لغو دعوت خودکار        لغو دریافت لینک یا توقف عملیات
 
 ✦ روش ساخت دعوت‌نامه:
 ۱) دستور «دعوت همه پیوی ها» را در گروه/کانال مدیریت بفرست.
 ۲) لینک دعوت گروه یا کانال مقصد را ارسال کن.
-۳) متن دلخواه دعوت را بنویس؛ یا برای متن آماده «پیش‌فرض» را بفرست.
+۳) متن دلخواه دعوت را بنویس؛ یا برای متن آماده «پیش‌فرض» را بفرست. اگر منصرف شدی، «.لغو متن دعوت» را بفرست.
 ۴) لینک مقصد خودکار به انتهای متن اضافه می‌شود.
 
 ✦ متن آماده:
@@ -1608,7 +1608,7 @@ async def on_message(client, event):
             if str(chat_id) != str(private_invite_link_pending_chat):
                 return
             pending_command = " ".join(text.replace("\\u200c", " ").replace("\\u200d", " ").split())
-            if pending_command == prefix + "لغو دعوت خودکار":
+            if pending_command in (prefix + "لغو دعوت خودکار", prefix + "لغو متن دعوت"):
                 private_invite_link_pending_chat = None
                 private_invite_pending_url = None
                 await event.reply("⏹ تنظیم دعوت لغو شد.")
@@ -1624,13 +1624,13 @@ async def on_message(client, event):
                     return
                 private_invite_pending_url = invite_url
                 default_message = config.get("private_invite_message") or "🌟 سلام رفیق!\n\nیه جمع جذاب منتظرته! ❤️\n\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشی.\n\nمنتظرت هستیم! 🚀"
-                await event.reply("✅ لینک دریافت شد!\n\n📝 متن پیش‌فرض دعوتت اینه:\n\n" + default_message + "\n\nاگر همین متن رو می‌خوای، بنویس «پیش‌فرض». برای متن دلخواهت، پیام جدیدت رو بفرست. لینک به‌صورت خودکار اضافه می‌شه.\nلغو: .لغو دعوت خودکار")
+                await event.reply("✅ لینک دریافت شد!\n\n📝 متن پیش‌فرض دعوتت اینه:\n\n" + default_message + "\n\nاگر همین متن رو می‌خوای، بنویس «پیش‌فرض». برای متن دلخواهت، پیام جدیدت رو بفرست. لینک به‌صورت خودکار اضافه می‌شه.\nلغو: .لغو متن دعوت یا .لغو دعوت خودکار")
                 return
             invitation_message = text.strip()
             if invitation_message == "پیش‌فرض":
                 invitation_message = config.get("private_invite_message") or "🌟 سلام رفیق!\n\nیه جمع جذاب منتظرته! ❤️\n\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشی.\n\nمنتظرت هستیم! 🚀"
             if not invitation_message:
-                await event.reply("❌ متن دعوت خالی است؛ متن دلخواهت را بفرست یا با .لغو دعوت خودکار لغو کن.")
+                await event.reply("❌ متن دعوت خالی است؛ متن دلخواهت را بفرست یا با .لغو متن دعوت لغو کن.")
                 return
             invite_url = private_invite_pending_url
             private_invite_link_pending_chat = None
