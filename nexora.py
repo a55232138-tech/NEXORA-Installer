@@ -250,6 +250,7 @@ banner_lock = asyncio.Lock()
 forward_loop_task = None
 private_invite_task = None
 private_invite_link_pending_chat = None
+private_invite_pending_url = None
 private_invite_stats = {"running": False, "checked": 0, "added": 0, "links_sent": 0, "failed": 0}
 
 
@@ -1375,7 +1376,7 @@ async def _create_private_invite_link(destination, event=None):
     return link
 
 
-async def _run_consented_private_invites(target_group, invite_url, destination_kind):
+async def _run_consented_private_invites(target_group, invite_url, destination_kind, invitation_message):
     """Join the destination, then process private dialogs except users who revoked invitations."""
     global private_invite_stats
     private_invite_stats = {"running": True, "checked": 0, "added": 0, "links_sent": 0, "failed": 0}
@@ -1408,6 +1409,7 @@ async def _run_consented_private_invites(target_group, invite_url, destination_k
                         "سروش لینک را قبلاً عضو‌شده اعلام کرد، اما اطلاعات گروه/کانال را برنگرداند."
                     ) from join_exc
 
+        consent_ids = {str(item) for item in config.get("invitation_consent_user_ids", [])}
         revoked_ids = {str(item) for item in config.get("invitation_revoked_user_ids", [])}
         people = []
         async for dialog in client.iter_dialogs():
@@ -1415,7 +1417,7 @@ async def _run_consented_private_invites(target_group, invite_url, destination_k
             if person is None or person.__class__.__name__.lower() != "user":
                 continue
             user_id = str(getattr(person, "id", ""))
-            if (not user_id or user_id in revoked_ids
+            if (not user_id or user_id not in consent_ids or user_id in revoked_ids
                     or bool(getattr(person, "bot", False))
                     or bool(getattr(person, "is_self", False))):
                 continue
@@ -1456,14 +1458,7 @@ async def _run_consented_private_invites(target_group, invite_url, destination_k
                     latest_revoked = {str(item) for item in config.get("invitation_revoked_user_ids", [])}
                     if user_id in latest_revoked:
                         continue
-                    invitation_text = (
-                        "✨ دعوت‌نامه ویژه NEXORA ✨\n\n"
-                        "سلام دوست عزیز! 👋\n"
-                        "امکان اضافه‌کردن مستقیم شما فراهم نشد؛ اگر مایل هستید از لینک زیر وارد جمع ما شوید:\n\n"
-                        f"🔗 {invite_url}\n\n"
-                        "🌟 خوشحال می‌شویم همراه ما باشید.\n"
-                        "برای لغو دریافت دعوت‌نامه‌های بعدی بنویسید: «لغو رضایت دعوت»"
-                    )
+                    invitation_text = invitation_message.rstrip() + "\n\n🔗 " + invite_url
                     await client.send_message(person, invitation_text)
                     private_invite_stats["links_sent"] += 1
                 except asyncio.CancelledError:
@@ -1598,25 +1593,36 @@ async def on_message(client, event):
             pending_command = " ".join(text.replace("\\u200c", " ").replace("\\u200d", " ").split())
             if pending_command == prefix + "لغو دعوت خودکار":
                 private_invite_link_pending_chat = None
-                await event.reply("⏹ دریافت لینک لغو شد.")
+                private_invite_pending_url = None
+                await event.reply("⏹ تنظیم دعوت لغو شد.")
                 return
-            invite_url = text.strip()
-            if not re.match(r"^https?://\S+$", invite_url, re.IGNORECASE):
-                await event.reply("❌ لینک معتبر نیست. لینک دعوت گروه یا کانال را بفرست؛ برای لغو، .لغو دعوت خودکار را بزن.")
+            if private_invite_pending_url is None:
+                invite_url = text.strip()
+                if not re.match(r"^https?://\\S+$", invite_url, re.IGNORECASE):
+                    await event.reply("❌ لینک معتبر نیست. لینک دعوت گروه یا کانال را بفرست؛ برای لغو، دستور لغو دعوت خودکار را بفرست.")
+                    return
+                if private_invite_task is not None and not private_invite_task.done():
+                    private_invite_link_pending_chat = None
+                    await event.reply("⏳ عملیات دعوت دیگری در حال اجراست.")
+                    return
+                private_invite_pending_url = invite_url
+                await event.reply("✅ لینک دریافت شد. حالا متن دلخواه پیام دعوت را در یک پیام بفرست. لینک به‌صورت خودکار در انتهای متن قرار می‌گیرد. برای لغو: .لغو دعوت خودکار")
                 return
-            if private_invite_task is not None and not private_invite_task.done():
-                private_invite_link_pending_chat = None
-                await event.reply("⏳ عملیات دعوت دیگری در حال اجراست.")
+            invitation_message = text.strip()
+            if not invitation_message:
+                await event.reply("❌ متن دعوت خالی است؛ متن دلخواهت را بفرست یا با .لغو دعوت خودکار لغو کن.")
                 return
+            invite_url = private_invite_pending_url
             private_invite_link_pending_chat = None
+            private_invite_pending_url = None
             config["private_invite_group_id"] = "manual-link"
             config["private_invite_link"] = invite_url
             config["private_invite_auto_reply"] = True
             save_config()
             private_invite_task = _spawn_task(
-                _run_consented_private_invites(None, invite_url, "link")
+                _run_consented_private_invites(None, invite_url, "link", invitation_message)
             )
-            await event.reply("✅ لینک ثبت شد. عملیات دعوت برای کاربران پیوی موجود آغاز شد؛ افرادی که دعوت را لغو کرده‌اند مستثنا هستند.")
+            await event.reply("✅ متن دعوت و لینک ثبت شد. ارسال برای کاربرانی که رضایت دعوت داده‌اند آغاز شد.")
             return
         feature_text = text[len(prefix):].strip() if text.startswith(prefix) else text
 
@@ -1859,7 +1865,8 @@ async def on_message(client, event):
                     await event.reply("⏳ عملیات دعوت از قبل در حال اجراست.")
                     return
                 private_invite_link_pending_chat = str(chat_id)
-                await event.reply("🔗 لینک دعوت گروه یا کانال را بفرست تا ثبتش کنم.\n\nلینک باید از خود گروه/کانال ساخته شده باشد. طبق تأیید مدیر، کاربران پیوی موجود دعوت می‌شوند؛ افرادی که رضایتشان را لغو کرده‌اند مستثنا هستند.\nبرای لغو انتظار: .لغو دعوت خودکار")
+                private_invite_pending_url = None
+                await event.reply("🔗 اول لینک دعوت گروه یا کانال را بفرست. بعد از دریافت لینک، ازت می‌خوام متن دلخواه پیام دعوت رو بنویسی؛ لینک به‌صورت خودکار به انتهای پیام اضافه می‌شه. ارسال فقط برای کاربرانی انجام می‌شه که قبلاً رضایت داده‌اند.\nبرای لغو: .لغو دعوت خودکار")
                 return
 
             if normalized_command == "وضعیت دعوت":
@@ -1869,6 +1876,7 @@ async def on_message(client, event):
 
             if normalized_command == "لغو دعوت خودکار":
                 private_invite_link_pending_chat = None
+                private_invite_pending_url = None
                 if private_invite_task is not None and not private_invite_task.done():
                     private_invite_task.cancel()
                     await asyncio.gather(private_invite_task, return_exceptions=True)
