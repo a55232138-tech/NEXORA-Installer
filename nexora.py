@@ -1608,9 +1608,11 @@ async def on_message(client, event):
                 private_invite_link_pending_chat = None
                 await event.reply("⏹ دریافت لینک لغو شد.")
                 return
-            invite_url = text.strip()
-            if not re.match(r"^https?://\S+$", invite_url, re.IGNORECASE):
-                await event.reply("❌ لینک معتبر نیست. لینک دعوت گروه یا کانال را بفرست؛ برای لغو .لغو دعوت خودکار را بفرست.")
+            raw_link_text = str(text or "").replace("\u200b", "").replace("\u200c", "").replace("\u200d", "").replace("\ufeff", "").strip()
+            link_match = re.search(r"https?://[^\s<>]+", raw_link_text, re.IGNORECASE)
+            invite_url = link_match.group(0).rstrip(".,!?،؛)]}") if link_match else ""
+            if not invite_url or not re.match(r"^https?://(?:www\.)?splus\.ir/(?:joingroup|join|[^\s]+)", invite_url, re.IGNORECASE):
+                await event.reply("❌ لینک دعوت معتبر نیست.")
                 return
             if private_invite_task is not None and not private_invite_task.done():
                 private_invite_link_pending_chat = None
