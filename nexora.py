@@ -1623,7 +1623,7 @@ async def on_message(client, event):
                 await event.reply("⏳ عملیات دعوت دیگری در حال اجراست.")
                 return
             private_invite_link_pending_chat = None
-            invitation_message = "🌟 سلام رفیق!\\n\\nیه جمع جذاب منتظرته! ❤️\\n\\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشیم.\\n\\nمنتظرت هستیم! 🚀"
+            invitation_message = "🌟 سلام رفیق!\n\nیه جمع جذاب منتظرته! ❤️\n\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشیم.\n\nمنتظرت هستیم! 🚀"
             config["private_invite_message"] = invitation_message
             save_config()
             config["private_invite_group_id"] = "manual-link"
