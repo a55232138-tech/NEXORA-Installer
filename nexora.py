@@ -1771,7 +1771,7 @@ async def on_message(client, event):
 
             # Repeat a replied-to text message in this group at a user-selected interval.
             repeat_match = re.fullmatch(
-                r"(?:تکرار پیام|ارسال تکراری|تنظیم پیام)\\s+(\\d+)\\s*(ثانیه|ثانیه‌ای|دقیقه|دقیقه‌ای|ساعت|ساعتی)?",
+                r"(?:تکرار پیام|ارسال تکراری|تنظیم پیام)\s+(\d+)\s*(ثانیه|ثانیه‌ای|دقیقه|دقیقه‌ای|ساعت|ساعتی)?",
                 normalized_command,
             )
             if repeat_match:
@@ -1816,8 +1816,8 @@ async def on_message(client, event):
                 if _scheduler_task is None or _scheduler_task.done():
                     start_scheduler()
                 await event.reply(
-                    "✅ ارسال تکراری همین گفتگو تنظیم شد.\\n"
-                    f"فاصله: هر {amount} {unit}\\n"
+                    "✅ ارسال تکراری همین گفتگو تنظیم شد.\n"
+                    f"فاصله: هر {amount} {unit}\n"
                     "برای توقف: .توقف تکرار پیام"
                 )
                 return
@@ -1839,8 +1839,8 @@ async def on_message(client, event):
                     await event.reply("در این گفتگو ارسال تکراری فعالی وجود ندارد.")
                 else:
                     await event.reply(
-                        "📣 ارسال تکراری فعال است.\\n"
-                        f"فاصله: {job.get('interval_seconds')} ثانیه\\n"
+                        "📣 ارسال تکراری فعال است.\n"
+                        f"فاصله: {job.get('interval_seconds')} ثانیه\n"
                         "برای توقف: .توقف تکرار پیام"
                     )
                 return
@@ -4144,7 +4144,7 @@ async def main():
         print("ورود انجام شد؛ منتظر پیام‌ها هستیم.")
         if config.get("forward_loop_enabled", False):
             start_forward_history_loop()
-        if config.get("scheduled_messages"):
+        if config.get("scheduled_messages") or config.get("repeating_messages"):
             start_scheduler()
 
         # Group title clock is permanently disabled in this build.
