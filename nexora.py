@@ -1874,7 +1874,7 @@ async def on_message(client, event):
                 return
 
             # Build the private-dialog index in memory only; never persist contacts.
-            global _bulk_pending_operation, _bulk_operation_task
+            global _bulk_operation_task
             if normalized_command == "دعوت همه پیوی ها":
                 if incoming_private or chat_id is None:
                     await event.reply("❌ این دستور را داخل گروه یا کانال مدیریت بفرست.")
