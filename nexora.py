@@ -128,6 +128,7 @@ DEFAULT_CONFIG = {
     "bulk_blocked_users": [],
     "nicknames": {},
     "scheduled_messages": [],
+    "repeating_messages": {},
     "format_mode": "off",
     "format_modes": [],
     "typewriter_enabled": False,
@@ -850,7 +851,7 @@ PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 .اکشن تایپ روشن/خاموش
 .اکشن ضبط صدا روشن/خاموش
 .اکشن ضبط ویدیو روشن/خاموش
-.زمان‌بندی تاریخ ساعت @کاربر متن پیام
+.تکرار پیام ۱۰ ثانیه (با ریپلای روی پیام) / .توقف تکرار پیام / .وضعیت تکرار پیام\n.زمان‌بندی تاریخ ساعت @کاربر متن پیام
 .زمان‌بندی پاکسازی
 
 【 بنر گروه‌ها 】
@@ -894,8 +895,33 @@ async def scheduled_messages_loop():
                 raise
             except Exception:
                 logging.exception("Scheduled message delivery failed")
-                # پیام ناموفق حذف نمی‌شود تا پس از رفع خطا دوباره تلاش شود.
-        await asyncio.sleep(10)
+
+        # Recurring text messages are scoped to the chat where they were configured.
+        repeating = config.setdefault("repeating_messages", {})
+        if isinstance(repeating, dict):
+            for chat_key, job in list(repeating.items()):
+                if not isinstance(job, dict) or not job.get("enabled"):
+                    continue
+                try:
+                    next_at = datetime.fromisoformat(job["next_send_at"])
+                    if next_at.tzinfo is None:
+                        next_at = next_at.replace(tzinfo=TEHRAN_TZ)
+                    else:
+                        next_at = next_at.astimezone(TEHRAN_TZ)
+                    if next_at <= now:
+                        await client.send_message(job["target"], job["message"])
+                        job["next_send_at"] = (now + timedelta(seconds=int(job["interval_seconds"]))).isoformat()
+                        job["last_sent_at"] = now.isoformat()
+                        save_config()
+                        logging.info("Repeating message delivered to %s", chat_key)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logging.exception("Repeating message delivery failed for %s", chat_key)
+                    # Retry after one minute rather than hammering a failing chat.
+                    job["next_send_at"] = (now + timedelta(minutes=1)).isoformat()
+                    save_config()
+        await asyncio.sleep(1)
 
 def start_scheduler():
     global _scheduler_task
@@ -1742,6 +1768,83 @@ async def on_message(client, event):
         if is_outgoing and text.startswith(prefix):
             command_text = text[len(prefix):].strip()
             normalized_command = " ".join(command_text.replace("\u200c", " ").replace("\u200d", " ").replace("\u00a0", " ").split())
+
+            # Repeat a replied-to text message in this group at a user-selected interval.
+            repeat_match = re.fullmatch(
+                r"(?:تکرار پیام|ارسال تکراری|تنظیم پیام)\\s+(\\d+)\\s*(ثانیه|ثانیه‌ای|دقیقه|دقیقه‌ای|ساعت|ساعتی)?",
+                normalized_command,
+            )
+            if repeat_match:
+                if incoming_private or chat_id is None:
+                    await event.reply("❌ این فرمان را داخل گروه موردنظر اجرا کن.")
+                    return
+                reply_getter = getattr(event, "get_reply_message", None)
+                replied = await _maybe_await(reply_getter()) if callable(reply_getter) else None
+                if replied is None:
+                    await event.reply("برای انتخاب پیام، اول روی پیام متنی موردنظر ریپلای کن و بعد فرمان را بفرست.")
+                    return
+                repeated_text = (
+                    getattr(replied, "raw_text", None)
+                    or getattr(replied, "text", None)
+                    or getattr(replied, "message", None)
+                )
+                if not isinstance(repeated_text, str) or not repeated_text.strip():
+                    await event.reply("❌ پیام ریپلای‌شده متن قابل‌ارسال ندارد؛ روی یک پیام متنی ریپلای کن.")
+                    return
+                amount = int(repeat_match.group(1))
+                unit = repeat_match.group(2) or "ثانیه"
+                multiplier = 1 if unit.startswith("ثانیه") else (60 if unit.startswith("دقیقه") else 3600)
+                interval_seconds = amount * multiplier
+                if interval_seconds < 10:
+                    await event.reply("❌ حداقل فاصله ارسال ۱۰ ثانیه است.")
+                    return
+                if interval_seconds > 30 * 24 * 3600:
+                    await event.reply("❌ حداکثر فاصله ارسال ۳۰ روز است.")
+                    return
+                repeating = config.setdefault("repeating_messages", {})
+                if not isinstance(repeating, dict):
+                    repeating = {}
+                    config["repeating_messages"] = repeating
+                repeating[str(chat_id)] = {
+                    "target": chat_id,
+                    "message": repeated_text.strip(),
+                    "interval_seconds": interval_seconds,
+                    "next_send_at": (iran_now() + timedelta(seconds=interval_seconds)).isoformat(),
+                    "enabled": True,
+                }
+                save_config()
+                if _scheduler_task is None or _scheduler_task.done():
+                    start_scheduler()
+                await event.reply(
+                    "✅ ارسال تکراری همین گفتگو تنظیم شد.\\n"
+                    f"فاصله: هر {amount} {unit}\\n"
+                    "برای توقف: .توقف تکرار پیام"
+                )
+                return
+
+            if normalized_command in ("توقف تکرار پیام", "لغو تکرار پیام"):
+                if chat_id is None:
+                    await event.reply("شناسه گفتگو پیدا نشد.")
+                    return
+                repeating = config.setdefault("repeating_messages", {})
+                job = repeating.pop(str(chat_id), None) if isinstance(repeating, dict) else None
+                save_config()
+                await event.reply("⏹ ارسال تکراری همین گفتگو متوقف شد." if job else "در این گفتگو ارسال تکراری فعالی وجود ندارد.")
+                return
+
+            if normalized_command in ("وضعیت تکرار پیام", "وضعیت پیام تکراری"):
+                repeating = config.setdefault("repeating_messages", {})
+                job = repeating.get(str(chat_id)) if isinstance(repeating, dict) else None
+                if not isinstance(job, dict) or not job.get("enabled"):
+                    await event.reply("در این گفتگو ارسال تکراری فعالی وجود ندارد.")
+                else:
+                    await event.reply(
+                        "📣 ارسال تکراری فعال است.\\n"
+                        f"فاصله: {job.get('interval_seconds')} ثانیه\\n"
+                        "برای توقف: .توقف تکرار پیام"
+                    )
+                return
+
             # Build the private-dialog index in memory only; never persist contacts.
             global _bulk_pending_operation, _bulk_operation_task
             if normalized_command == "دعوت همه پیوی ها":
