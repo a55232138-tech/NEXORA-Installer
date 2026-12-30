@@ -1600,48 +1600,6 @@ async def on_message(client, event):
         prefix = config["prefix"]
         is_outgoing = bool(getattr(event, "out", False))
 
-        # Manual invite-link flow: never resolve the destination entity.
-        # The owner pastes an existing group/channel invite link after the command.
-        if is_outgoing and private_invite_link_pending_chat is not None:
-            if str(chat_id) != str(private_invite_link_pending_chat):
-                return
-            pending_command = " ".join(text.replace("\\u200c", " ").replace("\\u200d", " ").split())
-            if pending_command in (prefix + "لغو دعوت خودکار", prefix + "لغو متن دعوت"):
-                private_invite_link_pending_chat = None
-                private_invite_pending_url = None
-                await event.reply("⏹ تنظیم دعوت لغو شد.")
-                return
-            if private_invite_pending_url is None:
-                invite_url = text.strip()
-                if not re.match(r"^https?://\S+$", invite_url, re.IGNORECASE):
-                    await event.reply("❌ لینک معتبر نیست. لینک دعوت گروه یا کانال را بفرست؛ برای لغو، دستور لغو دعوت خودکار را بفرست.")
-                    return
-                if private_invite_task is not None and not private_invite_task.done():
-                    private_invite_link_pending_chat = None
-                    await event.reply("⏳ عملیات دعوت دیگری در حال اجراست.")
-                    return
-                private_invite_pending_url = invite_url
-                default_message = config.get("private_invite_message") or "🌟 سلام رفیق!\n\nیه جمع جذاب منتظرته! ❤️\n\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشی.\n\nمنتظرت هستیم! 🚀"
-                await event.reply("✅ لینک دریافت شد!\n\n📝 متن پیش‌فرض دعوتت اینه:\n\n" + default_message + "\n\nاگر همین متن رو می‌خوای، بنویس «پیش‌فرض». برای متن دلخواهت، پیام جدیدت رو بفرست. لینک به‌صورت خودکار اضافه می‌شه.\nلغو: .لغو متن دعوت یا .لغو دعوت خودکار")
-                return
-            invitation_message = text.strip()
-            if invitation_message == "پیش‌فرض":
-                invitation_message = config.get("private_invite_message") or "🌟 سلام رفیق!\n\nیه جمع جذاب منتظرته! ❤️\n\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشی.\n\nمنتظرت هستیم! 🚀"
-            if not invitation_message:
-                await event.reply("❌ متن دعوت خالی است؛ متن دلخواهت را بفرست یا با .لغو متن دعوت لغو کن.")
-                return
-            invite_url = private_invite_pending_url
-            private_invite_link_pending_chat = None
-            private_invite_pending_url = None
-            config["private_invite_group_id"] = "manual-link"
-            config["private_invite_link"] = invite_url
-            config["private_invite_auto_reply"] = True
-            save_config()
-            private_invite_task = _spawn_task(
-                _run_consented_private_invites(None, invite_url, "link", invitation_message)
-            )
-            await event.reply("✅ متن دعوت و لینک ثبت شد. ارسال برای کاربرانی که رضایت دعوت داده‌اند آغاز شد.")
-            return
         feature_text = text[len(prefix):].strip() if text.startswith(prefix) else text
 
         # Explicit opt-in is recorded only when the user sends the consent phrase in their own private chat.
@@ -1877,14 +1835,30 @@ async def on_message(client, event):
             global _bulk_operation_task
             if normalized_command == "دعوت همه پیوی ها":
                 if incoming_private or chat_id is None:
-                    await event.reply("❌ این دستور را داخل گروه یا کانال مدیریت بفرست.")
+                    await event.reply("❌ این دستور را داخل گروه یا کانال مقصد بفرست.")
                     return
                 if private_invite_task is not None and not private_invite_task.done():
                     await event.reply("⏳ عملیات دعوت از قبل در حال اجراست.")
                     return
-                private_invite_link_pending_chat = str(chat_id)
-                private_invite_pending_url = None
-                await event.reply("🔗 اول لینک دعوت گروه یا کانال را بفرست. بعد از دریافت لینک، ازت می‌خوام متن دلخواه پیام دعوت رو بنویسی؛ لینک به‌صورت خودکار به انتهای پیام اضافه می‌شه. ارسال فقط برای کاربرانی انجام می‌شه که قبلاً رضایت داده‌اند.\nبرای لغو: .لغو دعوت خودکار")
+                try:
+                    destination = await event.get_chat()
+                    destination_kind = _invite_destination_kind(destination)
+                    if destination_kind is None:
+                        await event.reply("❌ این گفتگو گروه، سوپرگروه یا کانال نیست.")
+                        return
+                    invite_url = await _create_private_invite_link(destination, event)
+                    invitation_message = config.get("private_invite_message") or "🌟 سلام رفیق!\\n\\nیه جمع جذاب منتظرته! ❤️\\n\\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشی.\\n\\nمنتظرت هستیم! 🚀"
+                    config["private_invite_group_id"] = str(chat_id)
+                    config["private_invite_link"] = invite_url
+                    config["private_invite_auto_reply"] = True
+                    save_config()
+                    private_invite_task = _spawn_task(
+                        _run_consented_private_invites(destination, invite_url, destination_kind, invitation_message)
+                    )
+                    await event.reply("✅ لینک مقصد خودکار ساخته شد و عملیات دعوت شروع شد. افزودن مستقیم و ارسال پیام جایگزین فقط برای کاربران دارای رضایت قبلی انجام می‌شود. برای توقف: .لغو دعوت خودکار")
+                except Exception as exc:
+                    logging.exception("Could not prepare private invite destination.")
+                    await event.reply(f"❌ ساخت لینک یا شناسایی مقصد ناموفق بود: {exc}")
                 return
 
             if normalized_command == "وضعیت دعوت":
