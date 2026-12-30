@@ -1609,7 +1609,7 @@ async def on_message(client, event):
                 await event.reply("⏹ دریافت لینک لغو شد.")
                 return
             invite_url = text.strip()
-            if not re.match(r"^https?://\\S+$", invite_url, re.IGNORECASE):
+            if not re.match(r"^https?://\S+$", invite_url, re.IGNORECASE):
                 await event.reply("❌ لینک معتبر نیست. لینک دعوت گروه یا کانال را بفرست؛ برای لغو .لغو دعوت خودکار را بفرست.")
                 return
             if private_invite_task is not None and not private_invite_task.done():
