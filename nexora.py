@@ -850,14 +850,13 @@ PANEL_PAGE2 = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 .آرشیو                 آرشیو همین گفتگو
 .بازگردانی آرشیو       بازگردانی همین گفتگو
 .آرشیوها                نمایش گفتگوهای آرشیوشده
-.آرشیو همه پیوی         آماده‌سازی آرشیو تمام پیوی‌ها
-.بازگردانی همه آرشیو    آماده‌سازی بازگردانی گفتگوهای آرشیوشده
-.حذف همه پیوی           آماده‌سازی حذف گفتگوهای خصوصی
-.ترک همه کانال          آماده‌سازی خروج از کانال‌های پخشی
-.بلاک کاربران پیوی      آماده‌سازی بلاک کاربران واقعی پیوی
-.آن‌بلاک همه کاربران    رفع بلاک فقط کاربران بلاک‌شده با همین فرمان گروهی
-.انجام عملیات           اجرای عملیات پس از نمایش پیش‌نمایش
-.لغو عملیات             لغو عملیات منتظر یا در حال اجرا
+.آرشیو همه پیوی         اجرای مستقیم آرشیو همه گفتگوهای خصوصی
+.بازگردانی همه آرشیو    اجرای مستقیم بازگردانی گفتگوهای آرشیوشده
+.حذف همه پیوی           اجرای مستقیم حذف گفتگوهای خصوصی (غیرقابل‌بازگشت)
+.ترک همه کانال          اجرای مستقیم خروج از کانال‌های پخشی
+.بلاک کاربران پیوی      اجرای مستقیم بلاک کاربران واقعی پیوی
+.آن‌بلاک همه کاربران    آزادسازی فقط کاربران بلاک‌شده توسط NEXORA
+.لغو عملیات             توقف عملیات گروهیِ در حال اجرا
 
 【 مدیریت و ابزارهای بیشتر 】
 .پیشوند !              تغییر پیشوند فرمان‌ها
@@ -1177,7 +1176,6 @@ def _schedule_read_history(chat_id):
 
 
 # NEXORA_BULK_DIALOG_TOOLS_V1
-_bulk_pending_operation = None
 _bulk_operation_task = None
 
 
@@ -1905,69 +1903,56 @@ async def on_message(client, event):
                 await event.reply("⏹ انتظار لینک یا عملیات دعوت متوقف شد.")
                 return
 
-            # Bulk dialog management: preview first, then explicit confirmation.
+            # Bulk dialog management: each command starts its operation immediately.
             bulk_commands = {
-                "آرشیو همه پیوی": ("archive_private", "پیوی‌های کاربران"),
-                "بازگردانی همه آرشیو": ("restore_archived", "گفتگوهای آرشیوشده"),
-                "حذف همه پیوی": ("delete_private", "پیوی‌های کاربران"),
-                "ترک همه کانال": ("leave_channels", "کانال‌های پخشی"),
-                "بلاک کاربران پیوی": ("block_private_users", "کاربران واقعی پیوی"),
-                "آن بلاک همه کاربران": ("unblock_users", "کاربران موجود در فهرست بلاک"),
-                "آن‌بلاک همه کاربران": ("unblock_users", "کاربران موجود در فهرست بلاک"),
-                "آن‌بلاک همه کاربران بلاک‌شده": ("unblock_users", "کاربران موجود در فهرست بلاک"),
+                "آرشیو همه پیوی": ("archive_private", "آرشیو پیوی‌های کاربران"),
+                "بازگردانی همه آرشیو": ("restore_archived", "بازگردانی گفتگوهای آرشیوشده"),
+                "حذف همه پیوی": ("delete_private", "حذف گفتگوهای خصوصی"),
+                "ترک همه کانال": ("leave_channels", "خروج از کانال‌های پخشی"),
+                "بلاک کاربران پیوی": ("block_private_users", "بلاک کاربران واقعی پیوی"),
+                "آن بلاک همه کاربران": ("unblock_users", "آزادسازی کاربران بلاک‌شده توسط NEXORA"),
+                "آن‌بلاک همه کاربران": ("unblock_users", "آزادسازی کاربران بلاک‌شده توسط NEXORA"),
+                "آن‌بلاک همه کاربران بلاک‌شده": ("unblock_users", "آزادسازی کاربران بلاک‌شده توسط NEXORA"),
             }
             if normalized_command in bulk_commands:
                 if _bulk_operation_task is not None and not _bulk_operation_task.done():
-                    await event.reply("⏳ یک عملیات گروهی در حال اجراست؛ ابتدا .لغو عملیات را بفرست.")
+                    await event.reply("⏳ یک عملیات گروهی در حال اجراست؛ برای متوقف‌کردنش .لغو عملیات را بفرست.")
                     return
                 operation, label = bulk_commands[normalized_command]
                 try:
                     targets = await _bulk_collect_dialogs(operation)
                 except Exception as exc:
-                    logging.exception("Bulk dialog preview failed")
-                    await event.reply(f"❌ دریافت فهرست گفتگوها ناموفق بود: {exc}")
+                    logging.exception("Bulk dialog collection failed")
+                    await event.reply(f"❌ دریافت فهرست موارد ناموفق بود: {exc}")
                     return
                 if not targets:
-                    await event.reply(f"موردی برای عملیات «{label}» پیدا نشد.")
+                    await event.reply(f"موردی برای «{label}» پیدا نشد.")
                     return
-                _bulk_pending_operation = (operation, targets)
                 warning = ""
                 if operation == "delete_private":
-                    warning = "\n⚠️ حذف پیوی برگشت‌پذیر نیست؛ پیام‌ها برای طرف مقابل حذف نمی‌شوند."
+                    warning = "\n⚠️ توجه: حذف گفتگوها برگشت‌پذیر نیست و پیام‌ها برای طرف مقابل حذف نمی‌شوند."
                 elif operation == "leave_channels":
-                    warning = "\n⚠️ خروج از کانال‌ها انجام می‌شود و بازگشت خودکار ندارند."
+                    warning = "\n⚠️ خروج از کانال‌ها انجام می‌شود؛ برای عضویت دوباره باید دستی اقدام کنی."
                 elif operation == "block_private_users":
-                    warning = "\nفقط کاربران واقعی پیوی؛ ربات‌ها، گروه‌ها و کانال‌ها مستثنا هستند."
+                    warning = "\nفقط کاربران واقعی پیوی بلاک می‌شوند؛ ربات‌ها، گروه‌ها و کانال‌ها مستثنا هستند."
                 elif operation == "unblock_users":
-                    warning = "\nفقط کاربرانی که با دستور «بلاک کاربران پیوی» همین نسخه بلاک شده‌اند آزاد می‌شوند؛ بلاک‌های قبلی و دستی حفظ می‌شوند."
+                    warning = "\nفقط افرادی آزاد می‌شوند که با فرمان بلاک کاربران پیوی همین نسخه بلاک شده‌اند."
+                _bulk_operation_task = _spawn_task(_bulk_execute_operation(operation, targets))
                 await event.reply(
-                    f"پیش‌نمایش عملیات: {label}\nتعداد: {len(targets)}{warning}"
-                    "\nبرای اجرا .انجام عملیات را بفرست؛ برای انصراف .لغو عملیات"
+                    f"🚀 عملیات «{label}» شروع شد.\n"
+                    f"تعداد موارد: {len(targets)}{warning}\n"
+                    "برای توقف عملیاتِ در حال اجرا: .لغو عملیات"
                 )
                 return
 
-            if normalized_command == "انجام عملیات":
-                if _bulk_pending_operation is None:
-                    await event.reply("عملیات منتظری برای تأیید وجود ندارد.")
-                    return
-                if _bulk_operation_task is not None and not _bulk_operation_task.done():
-                    await event.reply("یک عملیات گروهی در حال اجراست.")
-                    return
-                operation, targets = _bulk_pending_operation
-                _bulk_pending_operation = None
-                _bulk_operation_task = _spawn_task(_bulk_execute_operation(operation, targets))
-                await event.reply(f"✅ عملیات تأیید شد و شروع شد. تعداد موارد: {len(targets)}\nبرای توقف .لغو عملیات")
-                return
-
             if normalized_command == "لغو عملیات":
-                cancelled = False
-                if _bulk_pending_operation is not None:
-                    _bulk_pending_operation = None
-                    cancelled = True
-                if _bulk_operation_task is not None and not _bulk_operation_task.done():
-                    _bulk_operation_task.cancel()
-                    cancelled = True
-                await event.reply("⏹ عملیات لغو شد." if cancelled else "عملیات منتظر یا فعالی وجود ندارد.")
+                task = _bulk_operation_task
+                if task is not None and not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                    await event.reply("⏹ درخواست توقف عملیات ثبت شد. مواردی که قبلاً انجام شده‌اند قابل بازگردانی خودکار نیستند.")
+                else:
+                    await event.reply("هیچ عملیات گروهیِ در حال اجرایی وجود ندارد.")
                 return
 
             if normalized_command in ("آرشیو", "بازگردانی آرشیو"):
