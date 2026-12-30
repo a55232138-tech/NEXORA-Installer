@@ -843,7 +843,7 @@ PANEL_PAGE2 = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 
 منتظرت هستیم! 🚀
 
-✦ ارسال فقط برای افرادی انجام می‌شود که قبلاً در پیوی عبارت «موافقم دعوت کن» را فرستاده‌اند. لغو رضایت با «لغو رضایت دعوت» انجام می‌شود.
+✦ عملیات بر اساس تأیید صاحب حساب انجام می‌شود؛ افرادی که دعوت را لغو کرده‌اند مستثنا هستند.
 
 【 مدیریت گفتگوها و عملیات گروهی 】
 .آرشیو                 آرشیو همین گفتگو
@@ -1429,9 +1429,18 @@ async def _run_consented_private_invites(target_group, invite_url, destination_k
         consent_set = set()
         async for dialog in client.iter_dialogs():
             person = getattr(dialog, "entity", None)
-            if person is None or person.__class__.__name__.lower() != "user":
+            if person is None:
                 continue
-            user_id = str(getattr(person, "id", ""))
+            # SPlusPy dialog wrappers do not always expose a raw class named
+            # exactly "User"; use the dialog's typed flag as the bulk tools do.
+            entity_name = person.__class__.__name__.lower()
+            is_user_dialog = (
+                entity_name in ("user", "userempty")
+                or bool(getattr(dialog, "is_user", False))
+            )
+            if not is_user_dialog:
+                continue
+            user_id = str(getattr(person, "id", "") or getattr(dialog, "id", ""))
             if (not user_id or user_id in revoked_ids
                     or bool(getattr(person, "bot", False))
                     or bool(getattr(person, "is_self", False))):
