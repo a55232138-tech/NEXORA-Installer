@@ -1575,7 +1575,7 @@ async def _bulk_execute_operation(operation, targets):
 
 @client.on_message()
 async def on_message(client, event):
-    global ENEMY_IDS, private_invite_link_pending_chat, private_invite_task, _scheduler_task
+    global ENEMY_IDS, private_invite_link_pending_chat, private_invite_pending_url, private_invite_task, _scheduler_task
     try:
         text = (getattr(event, "raw_text", None) or "").strip()
 
