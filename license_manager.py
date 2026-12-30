@@ -1,4 +1,4 @@
-import hashlib, json, os, secrets, time, urllib.error, urllib.request, uuid
+import hashlib, http.client, json, os, secrets, socket, ssl, time, urllib.error, urllib.parse, urllib.request, uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -6,8 +6,98 @@ BASE = Path(__file__).resolve().parent
 LICENSE_FILE = BASE / "license.json"
 DEVICE_FILE = BASE / "device_id.json"
 SUPABASE_URL = "https://iqiindejenmaiofadxtz.supabase.co"
+SUPABASE_HOST = "iqiindejenmaiofadxtz.supabase.co"
 SUPABASE_PUBLISHABLE_KEY = "sb_publishable_3Uw0rjL_zw6DDyEPD512Ww_FkVBhkMn"
-TIMEOUT_SECONDS = 30
+TIMEOUT_SECONDS = 20
+
+# DNS-over-HTTPS bootstrap IPs. TLS certificate validation and SNI remain enabled.
+DOH_BOOTSTRAP_IPS = ("1.1.1.1", "1.0.0.1", "8.8.8.8")
+_TLS_CONTEXT = ssl.create_default_context()
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection to a known IP while validating TLS against the hostname."""
+    def __init__(self, hostname, ip, timeout=TIMEOUT_SECONDS):
+        super().__init__(hostname, timeout=timeout, context=_TLS_CONTEXT)
+        self._pinned_ip = ip
+
+    def connect(self):
+        raw = socket.create_connection((self._pinned_ip, self.port), self.timeout)
+        self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+
+
+def _doh_resolve_a(hostname):
+    errors = []
+    query = urllib.parse.urlencode({"name": hostname, "type": "A"})
+    for bootstrap_ip in DOH_BOOTSTRAP_IPS:
+        conn = None
+        try:
+            conn = _PinnedHTTPSConnection("cloudflare-dns.com", bootstrap_ip)
+            conn.request(
+                "GET", "/dns-query?" + query,
+                headers={"accept": "application/dns-json", "host": "cloudflare-dns.com"},
+            )
+            response = conn.getresponse()
+            body = response.read(65536)
+            if response.status != 200:
+                raise OSError("DoH HTTP status " + str(response.status))
+            data = json.loads(body.decode("utf-8"))
+            addresses = [
+                item.get("data") for item in data.get("Answer", [])
+                if item.get("type") == 1 and isinstance(item.get("data"), str)
+            ]
+            addresses = [ip for ip in addresses if ip and all(c in "0123456789." for c in ip)]
+            if addresses:
+                return addresses
+            errors.append(bootstrap_ip + ": no A record")
+        except Exception as exc:
+            errors.append(bootstrap_ip + ": " + str(exc))
+        finally:
+            if conn is not None:
+                conn.close()
+    raise OSError("DNS-over-HTTPS resolution failed: " + " | ".join(errors))
+
+
+def _rpc_via_doh(name, payload):
+    """Retry Supabase RPC using DoH if the device's configured DNS is broken."""
+    addresses = _doh_resolve_a(SUPABASE_HOST)
+    body = json.dumps(payload).encode("utf-8")
+    last_error = None
+    for ip in addresses:
+        conn = None
+        try:
+            conn = _PinnedHTTPSConnection(SUPABASE_HOST, ip)
+            conn.request(
+                "POST", "/rest/v1/rpc/" + name,
+                body=body,
+                headers={
+                    "Host": SUPABASE_HOST,
+                    "apikey": SUPABASE_PUBLISHABLE_KEY,
+                    "Authorization": "Bearer " + SUPABASE_PUBLISHABLE_KEY,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "Content-Length": str(len(body)),
+                },
+            )
+            response = conn.getresponse()
+            raw = response.read(65536)
+            if response.status < 200 or response.status >= 300:
+                raise urllib.error.HTTPError(
+                    SUPABASE_URL + "/rest/v1/rpc/" + name,
+                    response.status, response.reason, response.headers, None,
+                )
+            result = json.loads(raw.decode("utf-8"))
+            if not isinstance(result, dict):
+                raise ValueError("پاسخ سرور لایسنس نامعتبر است.")
+            return result
+        except urllib.error.HTTPError:
+            raise
+        except Exception as exc:
+            last_error = exc
+        finally:
+            if conn is not None:
+                conn.close()
+    raise last_error or OSError("اتصال جایگزین به سرور لایسنس ناموفق بود.")
 
 
 def _atomic_json(path, data):
@@ -53,8 +143,7 @@ def _rpc(name, payload):
     )
 
     last_error = None
-    # Retry transient TLS/network interruptions with bounded backoff.
-    for attempt in range(3):
+    for attempt in range(2):
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as response:
                 result = json.loads(response.read(65536).decode())
@@ -62,15 +151,25 @@ def _rpc(name, payload):
                 raise ValueError("پاسخ سرور لایسنس نامعتبر است.")
             return result
         except urllib.error.HTTPError:
-            # Authentication/permission/business errors must not be retried.
             raise
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             last_error = exc
-            if attempt < 2:
-                print(f"ارتباط امن با سرور ناپایدار است؛ تلاش مجدد {attempt + 1}/2...")
-                time.sleep(2 * (attempt + 1))
+            if attempt == 0:
+                print("DNS/اتصال معمولی ناموفق بود؛ مسیر امن جایگزین در حال امتحان است...")
+                time.sleep(1)
 
-    raise last_error
+    try:
+        result = _rpc_via_doh(name, payload)
+        print("اتصال جایگزین DNS برقرار شد.")
+        return result
+    except urllib.error.HTTPError:
+        raise
+    except Exception as doh_exc:
+        raise OSError(
+            "اتصال به سرور لایسنس از DNS معمولی و مسیر جایگزین ناموفق بود. "
+            + "خطای اصلی: " + str(last_error)
+            + " | خطای مسیر جایگزین: " + str(doh_exc)
+        ) from doh_exc
 
 
 def _load():
@@ -90,7 +189,7 @@ def _activate_interactive(device_hash):
     try:
         code = input("کد لایسنس: ").strip().upper()
     except (EOFError, KeyboardInterrupt):
-        print("\nفعال‌سازی لغو شد.")
+        print("\\nفعال‌سازی لغو شد.")
         return False
     if not code:
         print("کد لایسنس وارد نشد.")
