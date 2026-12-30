@@ -155,7 +155,7 @@ DEFAULT_CONFIG = {
     "invitation_consent_user_ids": [],
     "private_invite_link": "",
     "private_invite_group_id": "",
-    "private_invite_message": "🌟 سلام رفیق!\\n\\nیه جمع جذاب منتظرته! ❤️\\n\\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشی.\\n\\nمنتظرت هستیم! 🚀",
+    "private_invite_message": "🌟 سلام رفیق!\n\nیه جمع جذاب منتظرته! ❤️\n\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشی.\n\nمنتظرت هستیم! 🚀",
 }
 
 logging.basicConfig(
@@ -1623,12 +1623,12 @@ async def on_message(client, event):
                     await event.reply("⏳ عملیات دعوت دیگری در حال اجراست.")
                     return
                 private_invite_pending_url = invite_url
-                default_message = config.get("private_invite_message") or "🌟 سلام رفیق!\\n\\nیه جمع جذاب منتظرته! ❤️\\n\\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشی.\\n\\nمنتظرت هستیم! 🚀"
-                await event.reply("✅ لینک دریافت شد!\\n\\n📝 متن پیش‌فرض دعوتت اینه:\\n\\n" + default_message + "\\n\\nاگر همین متن رو می‌خوای، بنویس «پیش‌فرض». برای متن دلخواهت، پیام جدیدت رو بفرست. لینک به‌صورت خودکار اضافه می‌شه.\\nلغو: .لغو دعوت خودکار")
+                default_message = config.get("private_invite_message") or "🌟 سلام رفیق!\n\nیه جمع جذاب منتظرته! ❤️\n\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشی.\n\nمنتظرت هستیم! 🚀"
+                await event.reply("✅ لینک دریافت شد!\n\n📝 متن پیش‌فرض دعوتت اینه:\n\n" + default_message + "\n\nاگر همین متن رو می‌خوای، بنویس «پیش‌فرض». برای متن دلخواهت، پیام جدیدت رو بفرست. لینک به‌صورت خودکار اضافه می‌شه.\nلغو: .لغو دعوت خودکار")
                 return
             invitation_message = text.strip()
             if invitation_message == "پیش‌فرض":
-                invitation_message = config.get("private_invite_message") or "🌟 سلام رفیق!\\n\\nیه جمع جذاب منتظرته! ❤️\\n\\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشی.\\n\\nمنتظرت هستیم! 🚀"
+                invitation_message = config.get("private_invite_message") or "🌟 سلام رفیق!\n\nیه جمع جذاب منتظرته! ❤️\n\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشی.\n\nمنتظرت هستیم! 🚀"
             if not invitation_message:
                 await event.reply("❌ متن دعوت خالی است؛ متن دلخواهت را بفرست یا با .لغو دعوت خودکار لغو کن.")
                 return
