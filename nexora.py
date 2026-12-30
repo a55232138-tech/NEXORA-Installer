@@ -744,7 +744,7 @@ async def _edit_with_format(message_obj, original_text, modes):
 
 # ریشه‌های فرمان؛ متن عادی کاربر هیچ‌وقت فرمان تلقی نمی‌شود.
 _COMMAND_ROOTS = {
-    "پنل", "پینگ", "ساعت", "وضعیت", "حالت", "دستیار", "پاسخ", "پیشوند",
+    "پنل", "پنل2", "پینگ", "ساعت", "وضعیت", "حالت", "دستیار", "پاسخ", "پیشوند",
     "مسدود", "رفع", "مسدودها", "آرشیو", "بازگردانی", "آرشیوها", "انجام", "لغو", "ساعت‌اسم", "ساعت-اسم", "ساعت پیام", "اسم", "بیو", "سین",
     "اطلاعات", "مدیا", "آپتایم", "آیدی", "بنر", "سیو", "اسپم", "توقف", "تایپ", "فحش", "عشق", "تنظیم", "حذف", "پاکسازی",
     "لقب", "زمانبندی", "زمان‌بندی", "ویرایش", "کپی", "همگانی", "ارسال", "قالب", "پروفایل", "مخاطبین", "دعوت",
@@ -805,7 +805,11 @@ PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 .سیو متن (با ریپلای)
 .سیو فایل (با ریپلای)
 .سیو آهنگ (با ریپلای)
-.سیو (ذخیره کامل پیام ریپلای‌شده)
+.سیو (ذخیره کامل پیام ریپلای‌شده)"""
+
+PANEL_PAGE2 = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
+━━━━━━━━━━━━━━━━━━━━
+✦ پنل مدیریت — بخش دوم
 
 【 سرگرمی 】
 .ری اکشن (با ریپلای)  واکنش فقط روی پیام ریپلای‌شده       .ری اکشن گروه  واکنش خودکار همین گروه
@@ -3252,7 +3256,7 @@ async def on_message(client, event):
                     command = "format_alias"
                     argument = normalized_format
 
-            if command_text == "پنل":
+            if command_text in ("پنل", "پنل 1", "پنل۱"):
                 panel_text = PANEL_HOME
                 try:
                     me = await client.get_me()
@@ -3277,6 +3281,9 @@ async def on_message(client, event):
                         panel_chunk = remaining_panel[:split_at]
                         remaining_panel = remaining_panel[split_at:].lstrip("\n")
                     await event.reply(panel_chunk)
+                return
+            if command_text in ("پنل2", "پنل 2", "پنل۲"):
+                await event.reply(PANEL_PAGE2)
                 return
             if command == "format_alias":
                 parts_fmt = argument.split()
