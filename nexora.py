@@ -1609,8 +1609,16 @@ async def on_message(client, event):
         chat_id = getattr(event, "chat_id", None)
         incoming_private = _event_is_private(event)
 
-        prefix = config["prefix"]
+        prefix = str(config.get("prefix", ".") or ".")
         is_outgoing = bool(getattr(event, "out", False))
+        normalized_incoming = " ".join(
+            text.replace("\u200c", " ").replace("\u200d", " ").replace("\u00a0", " ").split()
+        )
+        # Bare exact NEXORA commands are supported; ordinary sentences are not.
+        is_command_message = bool(
+            normalized_incoming
+            and (normalized_incoming.startswith(prefix) or _is_known_command(normalized_incoming))
+        )
 
         # Manual invite-link flow: use the exact group/channel link supplied by the owner.
         if is_outgoing and private_invite_link_pending_chat is not None:
@@ -1645,7 +1653,7 @@ async def on_message(client, event):
             await event.reply("✅ لینک ثبت شد. عملیات افزودن مستقیم و ارسال پیام جایگزین برای افراد واجد شرایط شروع شد.")
             return
 
-        feature_text = text[len(prefix):].strip() if text.startswith(prefix) else text
+        feature_text = text[len(prefix):].strip() if text.startswith(prefix) else text.strip()
 
         # Explicit opt-in is recorded only when the user sends the consent phrase in their own private chat.
         if not is_outgoing and incoming_private and text:
@@ -1735,7 +1743,7 @@ async def on_message(client, event):
             return
 
         # دستور .قلب عشق همان قلب کامل را همراه متن نشان می‌دهد و رنگش عوض می‌شود.
-        if is_outgoing and text.startswith(prefix) and feature_text == "قلب عشق":
+        if is_outgoing and is_command_message and feature_text == "قلب عشق":
             try:
                 await _animate_heart(event, "عشق من، این قلب برای تو 💗\n\n")
             except asyncio.CancelledError:
@@ -1796,8 +1804,8 @@ async def on_message(client, event):
             return
 
         # تمام فرمان‌ها فقط با پیشوند نقطه اجرا می‌شوند؛ متن عادی هرگز فرمان نیست.
-        if is_outgoing and text.startswith(prefix):
-            command_text = text[len(prefix):].strip()
+        if is_outgoing and is_command_message:
+            command_text = text[len(prefix):].strip() if text.startswith(prefix) else text.strip()
             normalized_command = " ".join(command_text.replace("\u200c", " ").replace("\u200d", " ").replace("\u00a0", " ").split())
 
             # Repeat a replied-to text message in this group at a user-selected interval.
@@ -3263,14 +3271,14 @@ async def on_message(client, event):
                 "تک‌فاصله روشن": "قالب روشن mono", "تک‌فاصله خاموش": "قالب خاموش mono",
                 "نقل‌قول روشن": "قالب روشن quote", "نقل‌قول خاموش": "قالب خاموش quote",
             }
-            if text_command := (text[len(prefix):].strip() if text.startswith(prefix) else text):
+            if text_command := (text[len(prefix):].strip() if text.startswith(prefix) else text.strip()):
                 normalized_format = format_aliases.get(text_command)
                 if normalized_format:
                     command_text = normalized_format
                     command = "format_alias"
                     argument = normalized_format
 
-            if command_text in ("پنل", "پنل 1", "پنل۱"):
+            if command_text in ("پنل", "پنل 1", "پنل۱", "پنل ۱"):
                 panel_text = PANEL_HOME
                 try:
                     me = await client.get_me()
@@ -3278,26 +3286,15 @@ async def on_message(client, event):
                     panel_text += (
                         "\n【 شناسه‌ها 】\n"
                         f"آیدی حساب: {account_id if account_id is not None else 'دریافت نشد'}\n"
+                        "\nبرای صفحه بعد بنویس: پنل ۲"
                     )
                 except Exception:
                     logging.exception("دریافت شناسه حساب برای پنل ناموفق بود.")
-                    panel_text += "\nآیدی حساب: دریافت نشد."
-                # Soroush Plus rejects oversized messages; send the panel in safe chunks.
-                remaining_panel = panel_text
-                while remaining_panel:
-                    if len(remaining_panel) <= 3500:
-                        panel_chunk = remaining_panel
-                        remaining_panel = ""
-                    else:
-                        split_at = remaining_panel.rfind("\n", 0, 3500)
-                        if split_at <= 0:
-                            split_at = 3500
-                        panel_chunk = remaining_panel[:split_at]
-                        remaining_panel = remaining_panel[split_at:].lstrip("\n")
-                    await event.reply(panel_chunk)
+                    panel_text += "\nآیدی حساب: دریافت نشد.\nبرای صفحه بعد بنویس: پنل ۲"
+                await event.edit(panel_text)
                 return
-            if command_text in ("پنل2", "پنل 2", "پنل۲"):
-                await event.reply(PANEL_PAGE2)
+            if command_text in ("پنل2", "پنل 2", "پنل۲", "پنل ۲"):
+                await event.edit(PANEL_PAGE2 + "\n\nبرای بازگشت بنویس: پنل ۱")
                 return
             if command == "format_alias":
                 parts_fmt = argument.split()
