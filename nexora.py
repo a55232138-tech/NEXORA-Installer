@@ -1847,7 +1847,7 @@ async def on_message(client, event):
                         await event.reply("❌ این گفتگو گروه، سوپرگروه یا کانال نیست.")
                         return
                     invite_url = await _create_private_invite_link(destination, event)
-                    invitation_message = config.get("private_invite_message") or "🌟 سلام رفیق!\\n\\nیه جمع جذاب منتظرته! ❤️\\n\\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشی.\\n\\nمنتظرت هستیم! 🚀"
+                    invitation_message = config.get("private_invite_message") or "🌟 سلام رفیق!\n\nیه جمع جذاب منتظرته! ❤️\n\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشی.\n\nمنتظرت هستیم! 🚀"
                     config["private_invite_group_id"] = str(chat_id)
                     config["private_invite_link"] = invite_url
                     config["private_invite_auto_reply"] = True
