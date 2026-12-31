@@ -785,7 +785,7 @@ PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 آرشیوها                نمایش گفتگوهای آرشیوشده
 اطلاعات               اطلاعات کاربر با ریپلای
 
-【 حالت آفلاین 】
+ساخت آرکد متن یا لینک    ساخت و ارسال کد QR\n\n【 حالت آفلاین 】
 حالت آفلاین روشن     فعال‌کردن پاسخ آفلاین
 حالت آفلاین خاموش    غیرفعال‌کردن پاسخ آفلاین
 تنظیم متن حالت آفلاین متن
@@ -1807,6 +1807,41 @@ async def on_message(client, event):
         if is_outgoing and is_command_message:
             command_text = text[len(prefix):].strip() if text.startswith(prefix) else text.strip()
             normalized_command = " ".join(command_text.replace("\u200c", " ").replace("\u200d", " ").replace("\u00a0", " ").split())
+
+            # QR_CODE_V1: create a QR code from user text or a URL.
+            qr_match = re.fullmatch(r"ساخت آرکد\\s+(.+)", normalized_command, re.DOTALL)
+            if qr_match:
+                qr_payload = qr_match.group(1).strip()
+                if len(qr_payload) > 2000:
+                    await event.reply("❌ متن QR بیش از ۲۰۰۰ نویسه است.")
+                    return
+                qr_path = None
+                try:
+                    import qrcode
+                    qr_image = qrcode.QRCode(
+                        version=None, error_correction=qrcode.constants.ERROR_CORRECT_M,
+                        box_size=10, border=4,
+                    )
+                    qr_image.add_data(qr_payload)
+                    qr_image.make(fit=True)
+                    qr_bitmap = qr_image.make_image(fill_color="black", back_color="white")
+                    with tempfile.NamedTemporaryFile(prefix="nexora_qr_", suffix=".png", delete=False) as qr_file:
+                        qr_path = qr_file.name
+                    qr_bitmap.save(qr_path, format="PNG")
+                    await client.send_file(chat_id, qr_path)
+                    await event.reply("✅ کد QR ساخته و ارسال شد.")
+                except ImportError:
+                    await event.reply("❌ ابزار QR نصب نیست. وابستگی qrcode را نصب کن.")
+                except Exception:
+                    logging.exception("QR code generation or upload failed")
+                    await event.reply("❌ ساخت یا ارسال QR ناموفق بود؛ خطا در گزارش برنامه ثبت شد.")
+                finally:
+                    if qr_path:
+                        try:
+                            Path(qr_path).unlink(missing_ok=True)
+                        except OSError:
+                            logging.warning("QR temp file cleanup failed: %s", qr_path)
+                return
 
             # Repeat a replied-to text message in this group at a user-selected interval.
             repeat_match = re.fullmatch(
