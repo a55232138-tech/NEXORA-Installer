@@ -1809,9 +1809,18 @@ async def on_message(client, event):
             normalized_command = " ".join(command_text.replace("\u200c", " ").replace("\u200d", " ").replace("\u00a0", " ").split())
 
             # QR_CODE_V1: create a QR code from user text or a URL.
-            qr_match = re.fullmatch(r"ساخت آرکد\\s+(.+)", normalized_command, re.DOTALL)
+            qr_match = re.fullmatch(r"ساخت آرکد(?:\s+(.+))?", normalized_command, re.DOTALL)
             if qr_match:
-                qr_payload = qr_match.group(1).strip()
+                qr_payload = (qr_match.group(1) or "").strip()
+                if not qr_payload:
+                    try:
+                        qr_reply = await event.get_reply_message()
+                        qr_payload = str(getattr(qr_reply, "raw_text", None) or getattr(qr_reply, "message", None) or "").strip() if qr_reply else ""
+                    except Exception:
+                        qr_payload = ""
+                if not qr_payload:
+                    await event.reply("برای ساخت QR متن یا لینک را بعد از دستور بنویس؛ یا روی پیام متنی ریپلای کن و «ساخت آرکد» بفرست.")
+                    return
                 if len(qr_payload) > 2000:
                     await event.reply("❌ متن QR بیش از ۲۰۰۰ نویسه است.")
                     return
