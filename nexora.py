@@ -207,7 +207,7 @@ def _font_for_number(number,value):
     outer=_SECTION_MARKS[section]
     raw=str(value)
     # Persian-only decoration: Latin and other scripts remain untouched.
-    if not any("\\u0600" <= ch <= "\\u06ff" for ch in raw):
+    if not any(0x0600 <= ord(ch) <= 0x06ff for ch in raw):
         return raw
     words=raw.split(" ")
     converted=(" "+mark+" ").join(words)
@@ -3421,10 +3421,16 @@ async def on_message(client, event):
                     command = "format_alias"
                     argument = normalized_format
 
-            if command_text in ("پنل", "پنل 1", "پنل۱", "پنل ۱"):
+            # Normalize whitespace, half-spaces and Persian digits so both panel pages
+            # work with bare commands and the configured prefix.
+            panel_command = " ".join(
+                (text[len(prefix):] if text.startswith(prefix) else text)
+                .replace("\u200c", " ").replace("\u200d", " ").replace("\u00a0", " ").split()
+            ).translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789"))
+            if panel_command in ("پنل", "پنل 1"):
                 await _edit_or_reply(event, PANEL_HOME + "\n\nبرای صفحه بعد بنویس: پنل ۲")
                 return
-            if command_text in ("پنل2", "پنل 2", "پنل۲", "پنل ۲"):
+            if panel_command in ("پنل2", "پنل 2"):
                 await _edit_or_reply(event, PANEL_PAGE2 + "\n\nبرای بازگشت بنویس: پنل ۱")
                 return
             if command == "format_alias":
