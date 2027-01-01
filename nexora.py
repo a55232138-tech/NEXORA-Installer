@@ -24,45 +24,48 @@ def iran_now():
     return datetime.now(TEHRAN_TZ)
 
 async def _typewriter_edit(message_obj, full_text):
-    """Reveal text character by character, without pausing at spaces."""
+    """Reveal an already-sent message in short word-sized edits."""
     edit_method = getattr(message_obj, "edit", None)
     if not callable(edit_method) or not isinstance(full_text, str) or len(full_text) <= 1:
         return False
 
-    last_error = None
+    # Soroush Plus may throttle rapid edits. Use word boundaries and a
+    # conservative interval instead of issuing one request per character.
+    boundaries = []
+    for match in re.finditer(r"\\S+\\s*|\\s+", full_text):
+        boundaries.append(match.end())
+    if not boundaries or boundaries[-1] != len(full_text):
+        boundaries.append(len(full_text))
+
+    # Keep the feature practical and avoid long edit storms.
+    if len(full_text) > 700:
+        boundaries = [b for b in boundaries if b <= 700]
+        if not boundaries or boundaries[-1] != len(full_text):
+            boundaries.append(len(full_text))
+
+    last_ok = False
     try:
-        for end in range(1, len(full_text) + 1):
+        for end in boundaries:
             try:
                 await edit_method(full_text[:end])
-                last_error = None
+                last_ok = True
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                last_error = exc
-                wait = getattr(exc, "seconds", None)
-                delay = max(0.5, float(wait)) if isinstance(wait, (int, float)) else 0.5
-                logging.warning("Typewriter edit failed at character %s: %s", end, exc)
-                await asyncio.sleep(delay)
-                try:
-                    await edit_method(full_text[:end])
-                    last_error = None
-                except Exception as retry_exc:
-                    last_error = retry_exc
-                    logging.warning("Typewriter retry failed at character %s: %s", end, retry_exc)
-                    continue
-
-            if end < len(full_text) and full_text[end] != " ":
-                await asyncio.sleep(0.165)
+                logging.warning("Typewriter edit stopped at %s/%s: %s", end, len(full_text), exc)
+                break
+            if end < len(full_text):
+                await asyncio.sleep(0.45)
     finally:
+        # Always restore the complete original message if incremental edits
+        # were rejected or interrupted.
         try:
             await edit_method(full_text)
-            last_error = None
+            last_ok = True
         except Exception as exc:
-            last_error = exc
             logging.error("Final typewriter edit failed: %s", exc)
 
-    return last_error is None
-
+    return last_ok
 
 def _event_is_private(event):
     """Detect private chats across SPlusPy event variants."""
