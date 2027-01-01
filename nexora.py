@@ -193,32 +193,25 @@ config.setdefault("message_frame_style", 0)
 config.setdefault("font_choice_pending", False)
 config.setdefault("frame_choice_pending", False)
 
-_FRAME_LEFT = ["ꨄ ", "♡ ", "ღ ", "『", "【", "〔", "〘", "✧ ", "༺", "⟡ "]
-_FRAME_RIGHT = [" ꨄ", " ♡", " ღ", "』", "】", "〕", "〙", " ✧", "༻", "⟡"]
-_FONT_WRAPS = [("✦ ", " ✦"), ("『", "』"), ("⟡ ", " ⟡"), ("♡ ", " ♡"), ("༺", "༻"), ("⋆ ", " ⋆"), ("𓆩", "𓆪"), ("꧁", "꧂"), ("「", "」"), ("✧", "✧")]
+_FRAME_HEARTS = ["ꨄ", "♡", "ღ", "♥", "❥", "❣", "❤", "💗", "💖", "💕"]
 _PERSIAN_MARKS = [" • ", " ✧ ", " 〰 ", " ـ ", " ⸙ ", " ⋆ ", " ♡ ", " ⟡ ", " ۞ ", " ❀ "]
-_SECTION_WRAPS = [("❖ ", " ❖"), ("✺ ", " ✺"), ("⟣ ", " ⟢"), ("༄ ", " ༄"), ("ꕥ ", " ꕥ")]
-_FONT_UPPER = ["𝐀𝐁𝐂𝐃𝐄𝐅𝐆𝐇𝐈𝐉𝐊𝐋𝐌𝐍𝐎𝐏𝐐𝐑𝐒𝐓𝐔𝐕𝐖𝐗𝐘𝐙","𝑨𝑩𝑪𝑫𝑬𝑭𝑮𝑯𝑰𝑱𝑲𝑳𝑴𝑵𝑶𝑷𝑸𝑹𝑺𝑻𝑼𝑽𝑾𝑿𝒀𝒁","𝔄𝔅ℭ𝔇𝔈𝔉𝔊ℌℑ𝔍𝔎𝔏𝔐𝔑𝔒𝔓𝔔ℜ𝔖𝔗𝔘𝔙𝔚𝔛𝔜ℨ","𝕬𝕭𝕮𝕯𝕰𝕱𝕲𝕳𝕴𝕵𝕶𝕷𝕸𝕹𝕺𝕻𝕼𝕽𝕾𝕿𝖀𝖁𝖂𝖃𝖄𝖅","𝙰𝙱𝙲𝙳𝙴𝙵𝙶𝙷𝙸𝙹𝙺𝙻𝙼𝙽𝙾𝙿𝚀𝚁𝚂𝚃𝚄𝚅𝚆𝚇𝚈𝚉","ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺ","ⒶⒷⒸⒹⒺⒻⒼⒽⒾⒿⓀⓁⓂⓃⓄⓅⓆⓇⓈⓉⓊⓋⓌⓍⓎⓏ","𝖠𝖡𝖢𝖣𝖤𝖥𝖦𝖧𝖨𝖩𝖪𝖫𝖬𝖭𝖮𝖯𝖰𝖱𝖲𝖳𝖴𝖵𝖶𝖷𝖸𝖹","𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵","🅰🅱🅲🅳🅴🅵🅶🅷🅸🅹🅺🅻🅼🅽🅾🅿🆀🆁🆂🆃🆄🆅🆆🆇🆈🆉"]
-_FONT_LOWER = ["𝐚𝐛𝐜𝐝𝐞𝐟𝐠𝐡𝐢𝐣𝐤𝐥𝐦𝐧𝐨𝐩𝐪𝐫𝐬𝐭𝐮𝐯𝐰𝐱𝐲𝐳","𝒂𝒃𝒄𝒅𝒆𝒇𝒈𝒉𝒊𝒋𝒌𝒍𝒎𝒏𝒐𝒑𝒒𝒓𝒔𝒕𝒖𝒗𝒘𝒙𝒚𝒛","𝔞𝔟𝔠𝔡𝔢𝔣𝔤𝔥𝔦𝔧𝔨𝔩𝔪𝔫𝔬𝔭𝔮𝔯𝔰𝔱𝔲𝔳𝔴𝔵𝔶𝔷","𝖆𝖇𝖈𝖉𝖊𝖋𝖌𝖍𝖎𝖏𝖐𝖑𝖒𝖓𝖔𝖕𝖖𝖗𝖘𝖙𝖚𝖛𝖜𝖝𝖞𝖟","𝚊𝚋𝚌𝚍𝚎𝚏𝚐𝚑𝚒𝚓𝚔𝚕𝚖𝚗𝚘𝚙𝚚𝚛𝚜𝚝𝚞𝚟𝚠𝚡𝚢𝚣","ａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ","ⓐⓑⓒⓓⓔⓕⓖⓗⓘⓙⓚⓛⓜⓝⓞⓟⓠⓡⓢⓣⓤⓥⓦⓧⓨⓩ","𝖺𝖻𝖼𝖽𝖾𝖿𝗀𝗁𝗂𝗃𝗄𝗅𝗆𝗇𝗈𝗉𝗊𝗋𝗌𝗍𝗎𝗏𝗐𝗑𝗒𝗓","𝒶𝒷𝒸𝒹ℯ𝒻ℊ𝒽𝒾𝒿𝓀𝓁𝓂𝓃ℴ𝓅𝓆𝓇𝓈𝓉𝓊𝓋𝓌𝓍𝓎𝓏","abcdefghijklmnopqrstuvwxyz"]
+_SECTION_MARKS = ["✦", "❀", "♡", "ꨄ", "ღ"]
 def _frame_for_number(number):
     n=max(1,min(500,int(number)))-1
-    section=n//100
-    left,right=_FRAME_LEFT[(n//10)%10],_FRAME_RIGHT[n%10]
-    outer_left,outer_right=_SECTION_WRAPS[section]
-    return outer_left+left,right+outer_right
+    heart=_FRAME_HEARTS[n%len(_FRAME_HEARTS)]
+    return heart+" ", " "+heart
 def _font_for_number(number,value):
     n=max(1,min(500,int(number)))-1
     section=n//100
-    style=(n//10)%10
-    source="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    mark=_PERSIAN_MARKS[(n//10)%len(_PERSIAN_MARKS)].strip()
+    outer=_SECTION_MARKS[section]
     raw=str(value)
-    converted=raw.translate(str.maketrans(source,_FONT_UPPER[style]+_FONT_LOWER[style]))
-    left,right=_FONT_WRAPS[n%10]
-    if any("\\u0600" <= ch <= "\\u06ff" for ch in raw):
-        mark=_PERSIAN_MARKS[(n//10)%10]
-        converted=converted.replace(" ",mark.strip()+" ")
-    outer_left,outer_right=_SECTION_WRAPS[section]
-    return f"{outer_left}{left}{converted}{right}{outer_right}"
+    # Persian-only decoration: Latin and other scripts remain untouched.
+    if not any("\\u0600" <= ch <= "\\u06ff" for ch in raw):
+        return raw
+    words=raw.split(" ")
+    converted=(" "+mark+" ").join(words)
+    return f"{outer} {converted} {outer}"
 async def _edit_or_reply(event,message_text):
     method=getattr(event,"edit",None)
     if callable(method):
