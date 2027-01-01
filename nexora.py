@@ -196,25 +196,65 @@ config.setdefault("message_frame_style", 0)
 config.setdefault("font_choice_pending", False)
 config.setdefault("frame_choice_pending", False)
 
-_FRAME_HEARTS = ["ꨄ", "♡", "ღ"]
-_PERSIAN_MARKS = [" • ", " ✧ ", " 〰 ", " ـ ", " ⸙ ", " ⋆ ", " ♡ ", " ⟡ ", " ۞ ", " ❀ "]
-_SECTION_MARKS = ["✦", "❀", "♡", "ꨄ", "ღ"]
+# 500 distinct frame combinations: 25 opening ornaments x 20 closing ornaments.
+_FRAME_LEFT = [
+    "ꨄ", "♡", "ღ", "୨୧", "༺", "『", "「", "【", "〔", "〘",
+    "《", "⟡", "✦", "✧", "❀", "❥", "⋆", "❦", "⸙", "❁",
+    "☾", "༄", "𓆩", "⦗", "⌜"
+]
+_FRAME_RIGHT = [
+    "ꨄ", "♡", "ღ", "୨୧", "༻", "』", "」", "】", "〕", "〙",
+    "》", "⟡", "✦", "✧", "❀", "❥", "⋆", "❦", "⸙", "❁"
+]
+
+# Unicode Arabic presentation forms provide an actual Persian/Arabic glyph
+# shaping alternative. This is not a Latin-font conversion or decoration.
+_PERSIAN_GLYPHS = {
+    "ء": ("\uFE80", "", "", ""), "آ": ("\uFE81", "\uFE82", "", ""),
+    "أ": ("\uFE83", "\uFE84", "", ""), "ؤ": ("\uFE85", "\uFE86", "", ""),
+    "إ": ("\uFE87", "\uFE88", "", ""), "ئ": ("\uFE89", "\uFE8A", "\uFE8B", "\uFE8C"),
+    "ا": ("\uFE8D", "\uFE8E", "", ""), "ب": ("\uFE8F", "\uFE90", "\uFE91", "\uFE92"),
+    "ة": ("\uFE93", "\uFE94", "", ""), "ت": ("\uFE95", "\uFE96", "\uFE97", "\uFE98"),
+    "ث": ("\uFE99", "\uFE9A", "\uFE9B", "\uFE9C"), "ج": ("\uFE9D", "\uFE9E", "\uFE9F", "\uFEA0"),
+    "ح": ("\uFEA1", "\uFEA2", "\uFEA3", "\uFEA4"), "خ": ("\uFEA5", "\uFEA6", "\uFEA7", "\uFEA8"),
+    "د": ("\uFEA9", "\uFEAA", "", ""), "ذ": ("\uFEAB", "\uFEAC", "", ""),
+    "ر": ("\uFEAD", "\uFEAE", "", ""), "ز": ("\uFEAF", "\uFEB0", "", ""),
+    "س": ("\uFEB1", "\uFEB2", "\uFEB3", "\uFEB4"), "ش": ("\uFEB5", "\uFEB6", "\uFEB7", "\uFEB8"),
+    "ص": ("\uFEB9", "\uFEBA", "\uFEBB", "\uFEBC"), "ض": ("\uFEBD", "\uFEBE", "\uFEBF", "\uFEC0"),
+    "ط": ("\uFEC1", "\uFEC2", "\uFEC3", "\uFEC4"), "ظ": ("\uFEC5", "\uFEC6", "\uFEC7", "\uFEC8"),
+    "ع": ("\uFEC9", "\uFECA", "\uFECB", "\uFECC"), "غ": ("\uFECD", "\uFECE", "\uFECF", "\uFED0"),
+    "ف": ("\uFED1", "\uFED2", "\uFED3", "\uFED4"), "ق": ("\uFED5", "\uFED6", "\uFED7", "\uFED8"),
+    "ك": ("\uFED9", "\uFEDA", "\uFEDB", "\uFEDC"), "ل": ("\uFEDD", "\uFEDE", "\uFEDF", "\uFEE0"),
+    "م": ("\uFEE1", "\uFEE2", "\uFEE3", "\uFEE4"), "ن": ("\uFEE5", "\uFEE6", "\uFEE7", "\uFEE8"),
+    "ه": ("\uFEE9", "\uFEEA", "\uFEEB", "\uFEEC"), "و": ("\uFEED", "\uFEEE", "", ""),
+    "ى": ("\uFEEF", "\uFEF0", "\uFBE8", "\uFBE9"), "ي": ("\uFEF1", "\uFEF2", "\uFEF3", "\uFEF4"),
+    "پ": ("\uFB56", "\uFB57", "\uFB58", "\uFB59"), "چ": ("\uFB7A", "\uFB7B", "\uFB7C", "\uFB7D"),
+    "ژ": ("\uFB8A", "\uFB8B", "", ""), "ک": ("\uFB8E", "\uFB8F", "\uFB90", "\uFB91"),
+    "گ": ("\uFB92", "\uFB93", "\uFB94", "\uFB95"), "ی": ("\uFBFC", "\uFBFD", "\uFBFE", "\uFBFF"),
+}
+
 def _frame_for_number(number):
-    n=max(1,min(500,int(number)))-1
-    heart=_FRAME_HEARTS[n%len(_FRAME_HEARTS)]
-    return heart+" ", " "+heart
-def _font_for_number(number,value):
-    n=max(1,min(500,int(number)))-1
-    section=n//100
-    mark=_PERSIAN_MARKS[(n//10)%len(_PERSIAN_MARKS)].strip()
-    outer=_SECTION_MARKS[section]
-    raw=str(value)
-    # Persian-only decoration: Latin and other scripts remain untouched.
-    if not any(0x0600 <= ord(ch) <= 0x06ff for ch in raw):
-        return raw
-    words=raw.split(" ")
-    converted=(" "+mark+" ").join(words)
-    return f"{outer} {converted} {outer}"
+    n = max(1, min(500, int(number))) - 1
+    left = _FRAME_LEFT[n // 20]
+    right = _FRAME_RIGHT[n % 20]
+    return left + " ", " " + right
+
+def _font_for_number(number, value):
+    raw = str(value)
+    chars = list(raw)
+    result = []
+    for i, ch in enumerate(chars):
+        forms = _PERSIAN_GLYPHS.get(ch)
+        if not forms:
+            result.append(ch)
+            continue
+        prev_forms = _PERSIAN_GLYPHS.get(chars[i - 1]) if i else None
+        next_forms = _PERSIAN_GLYPHS.get(chars[i + 1]) if i + 1 < len(chars) else None
+        joins_prev = bool(prev_forms and prev_forms[2] and forms[1])
+        joins_next = bool(next_forms and forms[2] and next_forms[1])
+        form_index = 3 if joins_prev and joins_next else 1 if joins_prev else 2 if joins_next else 0
+        result.append(forms[form_index] or forms[0])
+    return "".join(result)
 async def _edit_or_reply(event,message_text):
     method=getattr(event,"edit",None)
     if callable(method):
@@ -806,8 +846,8 @@ PANEL_HOME = """▰ نکسورا ▰ | 𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 ━━━━━━━━━━━━━━━━━━━━
 ✦ پنل مدیریت متنی
 
-【 فونت و قاب پیام 】
-فونت‌ها               نمایش ۵ بخش فونت
+【 فونت فارسی و قاب پیام 】
+فونت‌ها               نمایش نمونه‌های فونت فارسی
 فونت پیام روشن       انتخاب فونت با ارسال شماره
 فونت پیام خاموش      غیرفعال‌کردن فونت
 قاب‌ها                نمایش ۵ بخش قاب
@@ -2382,12 +2422,12 @@ async def on_message(client, event):
                 return
 
             if command_text == "فونت‌ها":
-                await _edit_or_reply(event, "۵ بخش فونت در دسترس است. برای دیدن هر بخش، دستور فونت ۱ تا فونت ۵ را بفرست. برای فعال‌سازی: فونت پیام روشن")
+                await _edit_or_reply(event, "۵ بخش فونت در دسترس است. برای دیدن نمونه‌ها، دستور فونت ۱ تا فونت ۵ را بفرست. برای فعال‌سازی: فونت پیام روشن")
                 return
             if re.fullmatch(r"فونت\s*[1-5۱-۵]", command_text):
                 section=int(command_text[-1].translate(str.maketrans("۱۲۳۴۵","12345")))
                 start=(section-1)*100+1
-                await _edit_or_reply(event, f"【 بخش {section} فونت 】\n"+"\n".join(f"{n}. {_font_for_number(n,'NEXORA سلام دوست من')}" for n in range(start,start+100)))
+                await _edit_or_reply(event, f"【 بخش {section} فونت 】\n"+"\n".join(f"{n}. {_font_for_number(n,'سلام دوست من')}" for n in range(start,start+100)))
                 return
             if command_text == "فونت پیام روشن":
                 config["font_choice_pending"]=True
