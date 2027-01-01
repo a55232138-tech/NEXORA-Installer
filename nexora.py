@@ -193,7 +193,7 @@ config.setdefault("message_frame_style", 0)
 config.setdefault("font_choice_pending", False)
 config.setdefault("frame_choice_pending", False)
 
-_FRAME_HEARTS = ["ꨄ", "♡", "ღ", "♥", "❥", "❣", "❤", "💗", "💖", "💕"]
+_FRAME_HEARTS = ["ꨄ", "♡", "ღ"]
 _PERSIAN_MARKS = [" • ", " ✧ ", " 〰 ", " ـ ", " ⸙ ", " ⋆ ", " ♡ ", " ⟡ ", " ۞ ", " ❀ "]
 _SECTION_MARKS = ["✦", "❀", "♡", "ꨄ", "ღ"]
 def _frame_for_number(number):
