@@ -10,6 +10,12 @@ FILES="nexora.py worker_entry.py license_manager.py enemy_feature.py love_messag
 [ -d "$DEST" ] || { echo "❌ پوشه نصب NEXORA پیدا نشد."; exit 1; }
 cd "$DEST"
 
+# Stop the managed worker automatically so customers need only run update.sh.
+if [ -x "$DEST/worker.sh" ]; then
+  bash "$DEST/worker.sh" off || true
+  sleep 1
+fi
+
 if pgrep -af '[p]ython.*(nexora.py|worker_entry.py)' >/dev/null 2>&1; then
   echo "❌ هنوز پردازش سلف فعال است."
   echo "اول اجرا کن: bash worker.sh off"
