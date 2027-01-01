@@ -188,6 +188,40 @@ def save_config():
     )
 
 config = load_config()
+config.setdefault("message_font_style", 0)
+config.setdefault("message_frame_style", 0)
+config.setdefault("font_choice_pending", False)
+config.setdefault("frame_choice_pending", False)
+
+_FRAME_LEFT = ["ꨄ ", "♡ ", "ღ ", "『", "【", "〔", "〘", "✧ ", "༺", "⟡ "]
+_FRAME_RIGHT = [" ꨄ", " ♡", " ღ", "』", "】", "〕", "〙", " ✧", "༻", "⟡"]
+_FONT_WRAPS = [("✦ ", " ✦"), ("『", "』"), ("⟡ ", " ⟡"), ("♡ ", " ♡"), ("༺", "༻"), ("⋆ ", " ⋆"), ("𓆩", "𓆪"), ("꧁", "꧂"), ("「", "」"), ("✧", "✧")]
+_FONT_UPPER = ["𝐀𝐁𝐂𝐃𝐄𝐅𝐆𝐇𝐈𝐉𝐊𝐋𝐌𝐍𝐎𝐏𝐐𝐑𝐒𝐓𝐔𝐕𝐖𝐗𝐘𝐙","𝑨𝑩𝑪𝑫𝑬𝑭𝑮𝑯𝑰𝑱𝑲𝑳𝑴𝑵𝑶𝑷𝑸𝑹𝑺𝑻𝑼𝑽𝑾𝑿𝒀𝒁","𝔄𝔅ℭ𝔇𝔈𝔉𝔊ℌℑ𝔍𝔎𝔏𝔐𝔑𝔒𝔓𝔔ℜ𝔖𝔗𝔘𝔙𝔚𝔛𝔜ℨ","𝕬𝕭𝕮𝕯𝕰𝕱𝕲𝕳𝕴𝕵𝕶𝕷𝕸𝕹𝕺𝕻𝕼𝕽𝕾𝕿𝖀𝖁𝖂𝖃𝖄𝖅","𝙰𝙱𝙲𝙳𝙴𝙵𝙶𝙷𝙸𝙹𝙺𝙻𝙼𝙽𝙾𝙿𝚀𝚁𝚂𝚃𝚄𝚅𝚆𝚇𝚈𝚉","ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺ","ⒶⒷⒸⒹⒺⒻⒼⒽⒾⒿⓀⓁⓂⓃⓄⓅⓆⓇⓈⓉⓊⓋⓌⓍⓎⓏ","𝖠𝖡𝖢𝖣𝖤𝖥𝖦𝖧𝖨𝖩𝖪𝖫𝖬𝖭𝖮𝖯𝖰𝖱𝖲𝖳𝖴𝖵𝖶𝖷𝖸𝖹","𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵","🅰🅱🅲🅳🅴🅵🅶🅷🅸🅹🅺🅻🅼🅽🅾🅿🆀🆁🆂🆃🆄🆅🆆🆇🆈🆉"]
+_FONT_LOWER = ["𝐚𝐛𝐜𝐝𝐞𝐟𝐠𝐡𝐢𝐣𝐤𝐥𝐦𝐧𝐨𝐩𝐪𝐫𝐬𝐭𝐮𝐯𝐰𝐱𝐲𝐳","𝒂𝒃𝒄𝒅𝒆𝒇𝒈𝒉𝒊𝒋𝒌𝒍𝒎𝒏𝒐𝒑𝒒𝒓𝒔𝒕𝒖𝒗𝒘𝒙𝒚𝒛","𝔞𝔟𝔠𝔡𝔢𝔣𝔤𝔥𝔦𝔧𝔨𝔩𝔪𝔫𝔬𝔭𝔮𝔯𝔰𝔱𝔲𝔳𝔴𝔵𝔶𝔷","𝖆𝖇𝖈𝖉𝖊𝖋𝖌𝖍𝖎𝖏𝖐𝖑𝖒𝖓𝖔𝖕𝖖𝖗𝖘𝖙𝖚𝖛𝖜𝖝𝖞𝖟","𝚊𝚋𝚌𝚍𝚎𝚏𝚐𝚑𝚒𝚓𝚔𝚕𝚖𝚗𝚘𝚙𝚚𝚛𝚜𝚝𝚞𝚟𝚠𝚡𝚢𝚣","ａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ","ⓐⓑⓒⓓⓔⓕⓖⓗⓘⓙⓚⓛⓜⓝⓞⓟⓠⓡⓢⓣⓤⓥⓦⓧⓨⓩ","𝖺𝖻𝖼𝖽𝖾𝖿𝗀𝗁𝗂𝗃𝗄𝗅𝗆𝗇𝗈𝗉𝗊𝗋𝗌𝗍𝗎𝗏𝗐𝗑𝗒𝗓","𝒶𝒷𝒸𝒹ℯ𝒻ℊ𝒽𝒾𝒿𝓀𝓁𝓂𝓃ℴ𝓅𝓆𝓇𝓈𝓉𝓊𝓋𝓌𝓍𝓎𝓏","abcdefghijklmnopqrstuvwxyz"]
+def _frame_for_number(number):
+    n=max(1,min(500,int(number)))-1
+    return _FRAME_LEFT[(n//10)%10],_FRAME_RIGHT[n%10]
+def _font_for_number(number,value):
+    n=max(1,min(500,int(number)))-1
+    style=(n//10)%10
+    source="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    converted=str(value).translate(str.maketrans(source,_FONT_UPPER[style]+_FONT_LOWER[style]))
+    left,right=_FONT_WRAPS[n%10]
+    return f"{left}{converted}{right}"
+async def _edit_or_reply(event,message_text):
+    method=getattr(event,"edit",None)
+    if callable(method):
+        try:
+            await method(message_text)
+            return True
+        except Exception:
+            logging.debug("Edit failed; falling back to reply.",exc_info=True)
+    try:
+        await event.reply(message_text)
+    except Exception:
+        logging.exception("Command response failed.")
+    return False
+
 # NEXORA commands use a fixed dot prefix to avoid treating ordinary text as commands.
 config["prefix"] = "."
 # Migrate old single-format settings to independent simultaneous toggles.
@@ -761,7 +795,7 @@ def _is_known_command(value):
     return root in _COMMAND_ROOTS
 
 
-PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
+PANEL_HOME = """**نکسورا** | 𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 ━━━━━━━━━━━━━━━━━━━━
 ✦ پنل مدیریت متنی
 
@@ -809,7 +843,7 @@ PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 سیو آهنگ (با ریپلای)
 سیو (ذخیره کامل پیام ریپلای‌شده)"""
 
-PANEL_PAGE2 = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
+PANEL_PAGE2 = """**نکسورا** | 𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 ━━━━━━━━━━━━━━━━━━━━
 ✦ پنل مدیریت — بخش دوم
 
@@ -879,6 +913,18 @@ PANEL_PAGE2 = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 بنر روشن             ارسال به همه گروه‌های عضو‌شده
 بنر فاصله ۳۰ ثانیه   تنظیم فاصله برحسب ثانیه یا دقیقه
 بنر خاموش            توقف ارسال بنر
+
+【 فونت پیام 】
+فونت پیام روشن       فعال‌سازی و انتخاب شماره
+فونت‌ها               راهنمای ۵ بخش فونت
+فونت ۱ تا فونت ۵      نمایش بخش موردنظر
+فونت پیام خاموش       غیرفعال‌کردن فونت
+
+【 قاب و تزئین پیام 】
+قاب پیام روشن        فعال‌سازی و انتخاب شماره
+قاب‌ها                راهنمای ۵ بخش قاب
+قاب ۱ تا قاب ۵       نمایش بخش موردنظر
+قاب پیام خاموش       غیرفعال‌کردن قاب
 
 【 قالب پیام؛ قابل ترکیب 】
 بولد روشن / بولد خاموش
@@ -1819,10 +1865,10 @@ async def on_message(client, event):
                     except Exception:
                         qr_payload = ""
                 if not qr_payload:
-                    await event.reply("برای ساخت QR متن یا لینک را بعد از دستور بنویس؛ یا روی پیام متنی ریپلای کن و «ساخت آرکد» بفرست.")
+                    await _edit_or_reply(event, "برای ساخت QR متن یا لینک را بعد از دستور بنویس؛ یا روی پیام متنی ریپلای کن و «ساخت آرکد» بفرست.")
                     return
                 if len(qr_payload) > 2000:
-                    await event.reply("❌ متن QR بیش از ۲۰۰۰ نویسه است.")
+                    await _edit_or_reply(event, "❌ متن QR بیش از ۲۰۰۰ نویسه است.")
                     return
                 qr_path = None
                 try:
@@ -1838,12 +1884,12 @@ async def on_message(client, event):
                         qr_path = qr_file.name
                     qr_bitmap.save(qr_path, format="PNG")
                     await client.send_file(chat_id, qr_path)
-                    await event.reply("✅ کد QR ساخته و ارسال شد.")
+                    await _edit_or_reply(event, "✅ کد QR ساخته و ارسال شد.")
                 except ImportError:
-                    await event.reply("❌ ابزار QR نصب نیست. وابستگی qrcode را نصب کن.")
+                    await _edit_or_reply(event, "❌ ابزار QR نصب نیست. وابستگی qrcode را نصب کن.")
                 except Exception:
                     logging.exception("QR code generation or upload failed")
-                    await event.reply("❌ ساخت یا ارسال QR ناموفق بود؛ خطا در گزارش برنامه ثبت شد.")
+                    await _edit_or_reply(event, "❌ ساخت یا ارسال QR ناموفق بود؛ خطا در گزارش برنامه ثبت شد.")
                 finally:
                     if qr_path:
                         try:
@@ -1859,12 +1905,12 @@ async def on_message(client, event):
             )
             if repeat_match:
                 if incoming_private or chat_id is None:
-                    await event.reply("❌ این فرمان را داخل گروه موردنظر اجرا کن.")
+                    await _edit_or_reply(event, "❌ این فرمان را داخل گروه موردنظر اجرا کن.")
                     return
                 reply_getter = getattr(event, "get_reply_message", None)
                 replied = await _maybe_await(reply_getter()) if callable(reply_getter) else None
                 if replied is None:
-                    await event.reply("برای انتخاب پیام، اول روی پیام متنی موردنظر ریپلای کن و بعد فرمان را بفرست.")
+                    await _edit_or_reply(event, "برای انتخاب پیام، اول روی پیام متنی موردنظر ریپلای کن و بعد فرمان را بفرست.")
                     return
                 repeated_text = (
                     getattr(replied, "raw_text", None)
@@ -1872,17 +1918,17 @@ async def on_message(client, event):
                     or getattr(replied, "message", None)
                 )
                 if not isinstance(repeated_text, str) or not repeated_text.strip():
-                    await event.reply("❌ پیام ریپلای‌شده متن قابل‌ارسال ندارد؛ روی یک پیام متنی ریپلای کن.")
+                    await _edit_or_reply(event, "❌ پیام ریپلای‌شده متن قابل‌ارسال ندارد؛ روی یک پیام متنی ریپلای کن.")
                     return
                 amount = int(repeat_match.group(1))
                 unit = repeat_match.group(2) or "ثانیه"
                 multiplier = 1 if unit.startswith("ثانیه") else (60 if unit.startswith("دقیقه") else 3600)
                 interval_seconds = amount * multiplier
                 if interval_seconds < 10:
-                    await event.reply("❌ حداقل فاصله ارسال ۱۰ ثانیه است.")
+                    await _edit_or_reply(event, "❌ حداقل فاصله ارسال ۱۰ ثانیه است.")
                     return
                 if interval_seconds > 30 * 24 * 3600:
-                    await event.reply("❌ حداکثر فاصله ارسال ۳۰ روز است.")
+                    await _edit_or_reply(event, "❌ حداکثر فاصله ارسال ۳۰ روز است.")
                     return
                 repeating = config.setdefault("repeating_messages", {})
                 if not isinstance(repeating, dict):
@@ -1898,7 +1944,7 @@ async def on_message(client, event):
                 save_config()
                 if _scheduler_task is None or _scheduler_task.done():
                     start_scheduler()
-                await event.reply(
+                await _edit_or_reply(event, 
                     "✅ ارسال تکراری همین گفتگو تنظیم شد.\n"
                     f"فاصله: هر {amount} {unit}\n"
                     "برای توقف: .توقف تکرار پیام"
@@ -1907,21 +1953,21 @@ async def on_message(client, event):
 
             if normalized_command in ("توقف تکرار پیام", "لغو تکرار پیام"):
                 if chat_id is None:
-                    await event.reply("شناسه گفتگو پیدا نشد.")
+                    await _edit_or_reply(event, "شناسه گفتگو پیدا نشد.")
                     return
                 repeating = config.setdefault("repeating_messages", {})
                 job = repeating.pop(str(chat_id), None) if isinstance(repeating, dict) else None
                 save_config()
-                await event.reply("⏹ ارسال تکراری همین گفتگو متوقف شد." if job else "در این گفتگو ارسال تکراری فعالی وجود ندارد.")
+                await _edit_or_reply(event, "⏹ ارسال تکراری همین گفتگو متوقف شد." if job else "در این گفتگو ارسال تکراری فعالی وجود ندارد.")
                 return
 
             if normalized_command in ("وضعیت تکرار پیام", "وضعیت پیام تکراری"):
                 repeating = config.setdefault("repeating_messages", {})
                 job = repeating.get(str(chat_id)) if isinstance(repeating, dict) else None
                 if not isinstance(job, dict) or not job.get("enabled"):
-                    await event.reply("در این گفتگو ارسال تکراری فعالی وجود ندارد.")
+                    await _edit_or_reply(event, "در این گفتگو ارسال تکراری فعالی وجود ندارد.")
                 else:
-                    await event.reply(
+                    await _edit_or_reply(event, 
                         "📣 ارسال تکراری فعال است.\n"
                         f"فاصله: {job.get('interval_seconds')} ثانیه\n"
                         "برای توقف: .توقف تکرار پیام"
@@ -1932,18 +1978,18 @@ async def on_message(client, event):
             global _bulk_operation_task
             if normalized_command == "دعوت همه پیوی ها":
                 if incoming_private or chat_id is None:
-                    await event.reply("❌ دستور را در پیوی خودت با سلف بفرست؛ سپس لینک دعوت گروه یا کانال را ارسال کن.")
+                    await _edit_or_reply(event, "❌ دستور را در پیوی خودت با سلف بفرست؛ سپس لینک دعوت گروه یا کانال را ارسال کن.")
                     return
                 if private_invite_task is not None and not private_invite_task.done():
-                    await event.reply("⏳ عملیات دعوت از قبل در حال اجراست.")
+                    await _edit_or_reply(event, "⏳ عملیات دعوت از قبل در حال اجراست.")
                     return
                 private_invite_link_pending_chat = str(chat_id)
-                await event.reply("🔗 لینک دعوت گروه یا کانال را بفرست.\nبرای لغو: .لغو دعوت خودکار")
+                await _edit_or_reply(event, "🔗 لینک دعوت گروه یا کانال را بفرست.\nبرای لغو: .لغو دعوت خودکار")
                 return
 
             if normalized_command == "وضعیت دعوت":
                 state = "در حال اجرا" if private_invite_task is not None and not private_invite_task.done() else "متوقف"
-                await event.reply(f"📊 وضعیت دعوت: {state}\nبررسی‌شده: {private_invite_stats['checked']}\nاضافه‌شده: {private_invite_stats['added']}\nلینک ارسال‌شده: {private_invite_stats['links_sent']}\nناموفق: {private_invite_stats['failed']}")
+                await _edit_or_reply(event, f"📊 وضعیت دعوت: {state}\nبررسی‌شده: {private_invite_stats['checked']}\nاضافه‌شده: {private_invite_stats['added']}\nلینک ارسال‌شده: {private_invite_stats['links_sent']}\nناموفق: {private_invite_stats['failed']}")
                 return
 
             if normalized_command == "لغو دعوت خودکار":
@@ -1954,7 +2000,7 @@ async def on_message(client, event):
                     await asyncio.gather(private_invite_task, return_exceptions=True)
                 config["private_invite_auto_reply"] = False
                 save_config()
-                await event.reply("⏹ انتظار لینک یا عملیات دعوت متوقف شد.")
+                await _edit_or_reply(event, "⏹ انتظار لینک یا عملیات دعوت متوقف شد.")
                 return
 
             # Bulk dialog management: each command starts its operation immediately.
@@ -1970,17 +2016,17 @@ async def on_message(client, event):
             }
             if normalized_command in bulk_commands:
                 if _bulk_operation_task is not None and not _bulk_operation_task.done():
-                    await event.reply("⏳ یک عملیات گروهی در حال اجراست؛ برای متوقف‌کردنش .لغو عملیات را بفرست.")
+                    await _edit_or_reply(event, "⏳ یک عملیات گروهی در حال اجراست؛ برای متوقف‌کردنش .لغو عملیات را بفرست.")
                     return
                 operation, label = bulk_commands[normalized_command]
                 try:
                     targets = await _bulk_collect_dialogs(operation)
                 except Exception as exc:
                     logging.exception("Bulk dialog collection failed")
-                    await event.reply(f"❌ دریافت فهرست موارد ناموفق بود: {exc}")
+                    await _edit_or_reply(event, f"❌ دریافت فهرست موارد ناموفق بود: {exc}")
                     return
                 if not targets:
-                    await event.reply(f"موردی برای «{label}» پیدا نشد.")
+                    await _edit_or_reply(event, f"موردی برای «{label}» پیدا نشد.")
                     return
                 warning = ""
                 if operation == "delete_private":
@@ -1992,7 +2038,7 @@ async def on_message(client, event):
                 elif operation == "unblock_users":
                     warning = "\nفقط افرادی آزاد می‌شوند که با فرمان بلاک کاربران پیوی همین نسخه بلاک شده‌اند."
                 _bulk_operation_task = _spawn_task(_bulk_execute_operation(operation, targets))
-                await event.reply(
+                await _edit_or_reply(event, 
                     f"🚀 عملیات «{label}» شروع شد.\n"
                     f"تعداد موارد: {len(targets)}{warning}\n"
                     "برای توقف عملیاتِ در حال اجرا: .لغو عملیات"
@@ -2004,25 +2050,25 @@ async def on_message(client, event):
                 if task is not None and not task.done():
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
-                    await event.reply("⏹ درخواست توقف عملیات ثبت شد. مواردی که قبلاً انجام شده‌اند قابل بازگردانی خودکار نیستند.")
+                    await _edit_or_reply(event, "⏹ درخواست توقف عملیات ثبت شد. مواردی که قبلاً انجام شده‌اند قابل بازگردانی خودکار نیستند.")
                 else:
-                    await event.reply("هیچ عملیات گروهیِ در حال اجرایی وجود ندارد.")
+                    await _edit_or_reply(event, "هیچ عملیات گروهیِ در حال اجرایی وجود ندارد.")
                 return
 
             if normalized_command in ("آرشیو", "بازگردانی آرشیو"):
                 if chat_id is None:
-                    await event.reply("شناسه این گفتگو پیدا نشد.")
+                    await _edit_or_reply(event, "شناسه این گفتگو پیدا نشد.")
                     return
                 try:
                     folder_id = 1 if normalized_command == "آرشیو" else 0
                     await client.edit_folder(int(chat_id), folder_id)
-                    await event.reply(
+                    await _edit_or_reply(event, 
                         "📁 این گفتگو به آرشیو منتقل شد."
                         if folder_id == 1 else "↩️ این گفتگو از آرشیو خارج شد."
                     )
                 except Exception as exc:
                     logging.exception("Single dialog archive operation failed")
-                    await event.reply(f"❌ تغییر وضعیت آرشیو ناموفق بود: {exc}")
+                    await _edit_or_reply(event, f"❌ تغییر وضعیت آرشیو ناموفق بود: {exc}")
                 return
 
             if normalized_command == "آرشیوها":
@@ -2047,13 +2093,13 @@ async def on_message(client, event):
                     )
                     archived.append((entity_id, str(title)))
                 if not archived:
-                    await event.reply("📁 گفتگوی آرشیوشده‌ای پیدا نشد.")
+                    await _edit_or_reply(event, "📁 گفتگوی آرشیوشده‌ای پیدا نشد.")
                 else:
                     lines = ["📁 فهرست گفتگوهای آرشیوشده:"]
                     lines.extend(f"• {title} — {entity_id}" for entity_id, title in archived[:100])
                     if len(archived) > 100:
                         lines.append(f"… و {len(archived) - 100} گفتگوی دیگر")
-                    await event.reply("\n".join(lines))
+                    await _edit_or_reply(event, "\n".join(lines))
                 return
 
             if normalized_command == "فوروارد مبدأ":
@@ -2063,15 +2109,15 @@ async def on_message(client, event):
                     logging.exception("خطا در تشخیص نوع گفتگوی مبدأ.")
                     marked_chat_id = None
                 if marked_chat_id is None:
-                    await event.reply("❌ شناسه یا نوع این گفتگو تشخیص داده نشد؛ دوباره داخل خود گفتگو دستور را بفرست.")
+                    await _edit_or_reply(event, "❌ شناسه یا نوع این گفتگو تشخیص داده نشد؛ دوباره داخل خود گفتگو دستور را بفرست.")
                     return
                 config["forward_source_chat_id"] = str(marked_chat_id)
                 save_config()
-                await event.reply(f"✅ مبدأ ذخیره شد. شناسه علامت‌دار: {marked_chat_id}\nحالا در گفتگوی مقصد .فوروارد روشن را بفرست.")
+                await _edit_or_reply(event, f"✅ مبدأ ذخیره شد. شناسه علامت‌دار: {marked_chat_id}\nحالا در گفتگوی مقصد .فوروارد روشن را بفرست.")
                 return
             if normalized_command == "فوروارد روشن":
                 if not config.get("forward_source_chat_id"):
-                    await event.reply("❌ اول داخل کانال/گفتگوی مبدأ دستور .فوروارد مبدأ را بفرست.")
+                    await _edit_or_reply(event, "❌ اول داخل کانال/گفتگوی مبدأ دستور .فوروارد مبدأ را بفرست.")
                     return
                 try:
                     marked_chat_id = await _forward_marked_chat_id(event)
@@ -2079,23 +2125,23 @@ async def on_message(client, event):
                     logging.exception("خطا در تشخیص نوع گفتگوی مقصد.")
                     marked_chat_id = None
                 if marked_chat_id is None:
-                    await event.reply("❌ شناسه یا نوع گفتگوی مقصد تشخیص داده نشد؛ دوباره داخل خود گفتگو دستور را بفرست.")
+                    await _edit_or_reply(event, "❌ شناسه یا نوع گفتگوی مقصد تشخیص داده نشد؛ دوباره داخل خود گفتگو دستور را بفرست.")
                     return
                 config["forward_destination_chat_id"] = str(marked_chat_id)
                 config["forward_loop_enabled"] = True
                 save_config()
                 start_forward_history_loop()
-                await event.reply("✅ فوروارد حلقه‌ای روشن شد؛ پیام‌های مبدأ از قدیمی به جدید، دسته‌های ۸تایی ارسال می‌شوند و پس از پایان دوباره از ابتدا شروع می‌شود. برای توقف .فوروارد خاموش را بفرست.")
+                await _edit_or_reply(event, "✅ فوروارد حلقه‌ای روشن شد؛ پیام‌های مبدأ از قدیمی به جدید، دسته‌های ۸تایی ارسال می‌شوند و پس از پایان دوباره از ابتدا شروع می‌شود. برای توقف .فوروارد خاموش را بفرست.")
                 return
             if normalized_command == "فوروارد خاموش":
                 stop_forward_history_loop()
-                await event.reply("⏹ فوروارد حلقه‌ای خاموش شد.")
+                await _edit_or_reply(event, "⏹ فوروارد حلقه‌ای خاموش شد.")
                 return
             if normalized_command == "فوروارد وضعیت":
                 enabled = bool(config.get("forward_loop_enabled", False))
                 source = config.get("forward_source_chat_id") or "تنظیم نشده"
                 destination = config.get("forward_destination_chat_id") or "تنظیم نشده"
-                await event.reply(
+                await _edit_or_reply(event, 
                     f"وضعیت فوروارد: {'روشن' if enabled else 'خاموش'}\n"
                     f"مبدأ: {source}\nمقصد: {destination}"
                 )
@@ -2104,13 +2150,13 @@ async def on_message(client, event):
                 try:
                     reply_msg, sender_id = await _reply_sender_id(event)
                     if reply_msg is None:
-                        await event.reply("برای کپی پروفایل، اول روی پیام همان شخص ریپلای کن و سپس .کپی پروفایل را بفرست.")
+                        await _edit_or_reply(event, "برای کپی پروفایل، اول روی پیام همان شخص ریپلای کن و سپس .کپی پروفایل را بفرست.")
                         return
                     if sender_id is None:
                         sender = getattr(reply_msg, "sender", None)
                         sender_id = getattr(sender, "id", None) if sender is not None else None
                     if sender_id is None:
-                        await event.reply("شناسه فرستنده پیام ریپلای‌شده پیدا نشد؛ روی یک پیام مستقیم از همان شخص ریپلای کن.")
+                        await _edit_or_reply(event, "شناسه فرستنده پیام ریپلای‌شده پیدا نشد؛ روی یک پیام مستقیم از همان شخص ریپلای کن.")
                         return
 
                     user = getattr(reply_msg, "sender", None)
@@ -2182,11 +2228,11 @@ async def on_message(client, event):
 
                     if not sent_photo:
                         await _maybe_await(client.send_message(saved_chat_id, details))
-                    await event.reply("✅ پروفایل شخصی که روی پیامش ریپلای کردی به پیام‌های ذخیره‌شده کپی شد.")
+                    await _edit_or_reply(event, "✅ پروفایل شخصی که روی پیامش ریپلای کردی به پیام‌های ذخیره‌شده کپی شد.")
                 except Exception as exc:
                     logging.exception("Profile copy failed")
                     try:
-                        await event.reply(f"❌ کپی پروفایل انجام نشد: {exc}")
+                        await _edit_or_reply(event, f"❌ کپی پروفایل انجام نشد: {exc}")
                     except Exception:
                         logging.exception("Could not send profile-copy error reply")
                 return
@@ -2215,15 +2261,15 @@ async def on_message(client, event):
                 _scheduler_task = None
                 await stop_banner_loop()
                 await stop_profile_clock(restore=True)
-                await event.reply(f"⛔ توقف همگانی انجام شد؛ {cancelled} کار پس‌زمینه متوقف شد.")
+                await _edit_or_reply(event, f"⛔ توقف همگانی انجام شد؛ {cancelled} کار پس‌زمینه متوقف شد.")
                 return
             if command_text.startswith("بازی"):
                 game_arg = command_text[len("بازی"):].strip()
                 chat_key = str(chat_id)
                 if game_arg in ("تاس", "dice"):
-                    await event.reply(f"🎲 عدد تاس: {random.randint(1, 6)}")
+                    await _edit_or_reply(event, f"🎲 عدد تاس: {random.randint(1, 6)}")
                 elif game_arg in ("سکه", "شیر یا خط", "coin"):
-                    await event.reply("🪙 " + random.choice(("شیر", "خط")))
+                    await _edit_or_reply(event, "🪙 " + random.choice(("شیر", "خط")))
                 elif game_arg in ("سنگ کاغذ قیچی", "سنگ‌کاغذ‌قیچی", "rps", "سنگ", "کاغذ", "قیچی") or game_arg.startswith(("سنگ‌کاغذ‌قیچی ", "سنگ کاغذ قیچی ")):
                     if game_arg.startswith("سنگ‌کاغذ‌قیچی "):
                         player = game_arg[len("سنگ‌کاغذ‌قیچی "):].strip()
@@ -2232,7 +2278,7 @@ async def on_message(client, event):
                     else:
                         player = game_arg if game_arg in ("سنگ", "کاغذ", "قیچی") else ""
                     if player not in ("سنگ", "کاغذ", "قیچی"):
-                        await event.reply("✊ انتخابت را بنویس: .بازی سنگ‌کاغذ‌قیچی سنگ / کاغذ / قیچی")
+                        await _edit_or_reply(event, "✊ انتخابت را بنویس: .بازی سنگ‌کاغذ‌قیچی سنگ / کاغذ / قیچی")
                     else:
                         bot_choice = random.choice(("سنگ", "کاغذ", "قیچی"))
                         if player == bot_choice:
@@ -2241,15 +2287,15 @@ async def on_message(client, event):
                             result = "تو بردی! 🎉"
                         else:
                             result = "این دور من بردم! 😄"
-                        await event.reply(f"تو: {player}\nمن: {bot_choice}\n{result}")
+                        await _edit_or_reply(event, f"تو: {player}\nمن: {bot_choice}\n{result}")
                 elif game_arg in ("حدس", "حدس عدد", "حدس شروع"):
                     secret = random.randint(1, 100)
                     game_sessions[chat_key] = secret
-                    await event.reply("🎯 عددی بین ۱ تا ۱۰۰ انتخاب کردم؛ با .بازی حدس ۵۰ حدس بزن!")
+                    await _edit_or_reply(event, "🎯 عددی بین ۱ تا ۱۰۰ انتخاب کردم؛ با .بازی حدس ۵۰ حدس بزن!")
                 elif game_arg.startswith("حدس "):
                     raw_guess = game_arg[len("حدس "):].strip()
                     if chat_key not in game_sessions:
-                        await event.reply("اول بازی را شروع کن: .بازی حدس")
+                        await _edit_or_reply(event, "اول بازی را شروع کن: .بازی حدس")
                     else:
                         try:
                             guess = int(raw_guess)
@@ -2258,87 +2304,126 @@ async def on_message(client, event):
                             secret = game_sessions[chat_key]
                             if guess == secret:
                                 game_sessions.pop(chat_key, None)
-                                await event.reply("🎉 آفرین! درست حدس زدی. برای دور بعد .بازی حدس")
+                                await _edit_or_reply(event, "🎉 آفرین! درست حدس زدی. برای دور بعد .بازی حدس")
                             elif guess < secret:
-                                await event.reply("🔼 عدد من بزرگ‌تره؛ دوباره حدس بزن.")
+                                await _edit_or_reply(event, "🔼 عدد من بزرگ‌تره؛ دوباره حدس بزن.")
                             else:
-                                await event.reply("🔽 عدد من کوچک‌تره؛ دوباره حدس بزن.")
+                                await _edit_or_reply(event, "🔽 عدد من کوچک‌تره؛ دوباره حدس بزن.")
                         except ValueError:
-                            await event.reply("یک عدد صحیح بین ۱ تا ۱۰۰ وارد کن؛ نمونه: .بازی حدس ۵۰")
+                            await _edit_or_reply(event, "یک عدد صحیح بین ۱ تا ۱۰۰ وارد کن؛ نمونه: .بازی حدس ۵۰")
                 else:
-                    await event.reply("🎮 بازی‌ها: .بازی حدس، .بازی تاس، .بازی سکه، .بازی سنگ‌کاغذ‌قیچی")
+                    await _edit_or_reply(event, "🎮 بازی‌ها: .بازی حدس، .بازی تاس، .بازی سکه، .بازی سنگ‌کاغذ‌قیچی")
                 return
             removed_prefixes = ("ماشین حساب", "حساب ", "تبدیل ارز", "قیمت ارز", "ترجمه ", "جستجو ", "متن عکس", "سکوت پیوی", "فیلتر", "ویرایش ", "ویرایش", "help", "راهنما", "توضیحات", "ساعت گروه")
             if command_text.startswith(removed_prefixes):
-                await event.reply("این دستور در نسخه جدید NEXORA SELF حذف شده است.")
+                await _edit_or_reply(event, "این دستور در نسخه جدید NEXORA SELF حذف شده است.")
                 return
             if command_text == "حالت آفلاین روشن":
                 config["offline_mode"] = True
                 answered_chats.clear()
                 save_config()
-                await event.reply("حالت آفلاین روشن شد.")
+                await _edit_or_reply(event, "حالت آفلاین روشن شد.")
                 return
             if command_text == "حالت آفلاین خاموش":
                 config["offline_mode"] = False
                 save_config()
-                await event.reply("حالت آفلاین خاموش شد.")
+                await _edit_or_reply(event, "حالت آفلاین خاموش شد.")
                 return
             if command_text.startswith("تنظیم متن حالت آفلاین "):
                 value = command_text[len("تنظیم متن حالت آفلاین "):].strip()
                 if value:
                     config["offline_text"] = value
                     save_config()
-                    await event.reply("متن حالت آفلاین ذخیره شد.")
+                    await _edit_or_reply(event, "متن حالت آفلاین ذخیره شد.")
                 else:
-                    await event.reply("متن حالت آفلاین را وارد کن.")
+                    await _edit_or_reply(event, "متن حالت آفلاین را وارد کن.")
                 return
 
             if command_text.startswith("آهنگ ") or command_text.startswith("ویدیو "):
                 media_kind, media_path = command_text.split(" ", 1)
                 media_path = media_path.strip().strip('"').strip("'")
                 if not media_path:
-                    await event.reply("مسیر فایل را بعد از دستور وارد کن.")
+                    await _edit_or_reply(event, "مسیر فایل را بعد از دستور وارد کن.")
                     return
                 path_obj = Path(media_path).expanduser()
                 if not path_obj.is_file():
-                    await event.reply("فایل در این مسیر پیدا نشد.")
+                    await _edit_or_reply(event, "فایل در این مسیر پیدا نشد.")
                     return
                 try:
                     if media_kind == "ویدیو":
                         await client.send_file(chat_id, str(path_obj), video_note=True)
                     else:
                         await client.send_file(chat_id, str(path_obj))
-                    await event.reply("فایل ارسال شد.")
+                    await _edit_or_reply(event, "فایل ارسال شد.")
                 except Exception:
                     logging.exception("ارسال فایل از مسیر ناموفق بود.")
-                    await event.reply("ارسال فایل ناموفق بود؛ گزارش خطا ثبت شد.")
+                    await _edit_or_reply(event, "ارسال فایل ناموفق بود؛ گزارش خطا ثبت شد.")
                 return
 
             if command_text.startswith(("ری اکشن ", "ری‌اکشن ", "ریاکشن ")):
-                await event.reply("برای ری‌اکشن تصادفی، فقط دستور .ری اکشن را بدون ایموجی و با ریپلای بفرست.")
+                await _edit_or_reply(event, "برای ری‌اکشن تصادفی، فقط دستور .ری اکشن را بدون ایموجی و با ریپلای بفرست.")
+                return
+
+            if command_text == "فونت‌ها":
+                await _edit_or_reply(event, "۵ بخش فونت در دسترس است. برای دیدن هر بخش، دستور فونت ۱ تا فونت ۵ را بفرست. برای فعال‌سازی: فونت پیام روشن")
+                return
+            if re.fullmatch(r"فونت\s*[1-5۱-۵]", command_text):
+                section=int(command_text[-1].translate(str.maketrans("۱۲۳۴۵","12345")))
+                start=(section-1)*100+1
+                await _edit_or_reply(event, f"【 بخش {section} فونت 】\n"+"\n".join(f"{n}. {_font_for_number(n,'NEXORA سلام دوست من')}" for n in range(start,start+100)))
+                return
+            if command_text == "فونت پیام روشن":
+                config["font_choice_pending"]=True
+                save_config()
+                await _edit_or_reply(event,"شماره فونت دلخواه را از بخش‌های فونت بفرست.")
+                return
+            if command_text == "فونت پیام خاموش":
+                config["message_font_style"]=0
+                config["font_choice_pending"]=False
+                save_config()
+                await _edit_or_reply(event,"فونت پیام خاموش شد.")
+                return
+            if command_text == "قاب‌ها":
+                await _edit_or_reply(event,"۵ بخش قاب در دسترس است. برای دیدن هر بخش، دستور قاب ۱ تا قاب ۵ را بفرست. برای فعال‌سازی: قاب پیام روشن")
+                return
+            if re.fullmatch(r"قاب\s*[1-5۱-۵]",command_text):
+                section=int(command_text[-1].translate(str.maketrans("۱۲۳۴۵","12345")))
+                start=(section-1)*100+1
+                await _edit_or_reply(event,f"【 بخش {section} قاب 】\n"+"\n".join(f"{n}. {_frame_for_number(n)[0]}نمونه پیام{_frame_for_number(n)[1]}" for n in range(start,start+100)))
+                return
+            if command_text == "قاب پیام روشن":
+                config["frame_choice_pending"]=True
+                save_config()
+                await _edit_or_reply(event,"شماره قاب دلخواه را از بخش‌های قاب بفرست.")
+                return
+            if command_text == "قاب پیام خاموش":
+                config["message_frame_style"]=0
+                config["frame_choice_pending"]=False
+                save_config()
+                await _edit_or_reply(event,"قاب پیام خاموش شد.")
                 return
 
             if command_text == "تایپ روشن":
                 config["typewriter_enabled"] = True
                 save_config()
-                await event.reply("تایپ تدریجی روشن شد.")
+                await _edit_or_reply(event, "تایپ تدریجی روشن شد.")
                 return
             if command_text == "تایپ خاموش":
                 config["typewriter_enabled"] = False
                 save_config()
-                await event.reply("تایپ تدریجی خاموش شد.")
+                await _edit_or_reply(event, "تایپ تدریجی خاموش شد.")
                 return
 
             if command_text == "ساعت پیام روشن":
                 config["message_clock_enabled"] = True
                 save_config()
-                await event.reply("ساعت پیام روشن شد؛ زمان به ابتدای پیام‌های خروجی اضافه می‌شود.")
+                await _edit_or_reply(event, "ساعت پیام روشن شد؛ زمان به ابتدای پیام‌های خروجی اضافه می‌شود.")
                 return
 
             if command_text == "ساعت پیام خاموش":
                 config["message_clock_enabled"] = False
                 save_config()
-                await event.reply("ساعت پیام خاموش شد.")
+                await _edit_or_reply(event, "ساعت پیام خاموش شد.")
                 return
 
             if command_text.startswith("لقب ") or command_text == "لقب‌ها":
@@ -2346,44 +2431,44 @@ async def on_message(client, event):
                 sub = command_text[3:].strip() if command_text != "لقب‌ها" else "فهرست"
                 if sub == "فهرست":
                     listing = "\n".join(f"• {uid}: {name}" for uid, name in nicknames.items())
-                    await event.reply("لقب‌های ذخیره‌شده:\n" + (listing or "فهرست خالی است."))
+                    await _edit_or_reply(event, "لقب‌های ذخیره‌شده:\n" + (listing or "فهرست خالی است."))
                 elif sub == "پاکسازی":
                     config["nicknames"] = {}
                     save_config()
-                    await event.reply("همه لقب‌های ذخیره‌شده پاک شدند.")
+                    await _edit_or_reply(event, "همه لقب‌های ذخیره‌شده پاک شدند.")
                 elif sub.startswith("افزودن "):
                     reply_msg, uid = await _reply_sender_id(event)
                     name = sub[len("افزودن "):].strip()
                     if uid is None or not name:
-                        await event.reply("روی پیام شخص ریپلای کن و بنویس: لقب افزودن نام دلخواه")
+                        await _edit_or_reply(event, "روی پیام شخص ریپلای کن و بنویس: لقب افزودن نام دلخواه")
                     else:
                         nicknames[str(uid)] = name[:64]
                         save_config()
-                        await event.reply(f"لقب «{name[:64]}» برای شناسه {uid} ذخیره شد.")
+                        await _edit_or_reply(event, f"لقب «{name[:64]}» برای شناسه {uid} ذخیره شد.")
                 elif sub == "حذف":
                     reply_msg, uid = await _reply_sender_id(event)
                     if uid is None:
-                        await event.reply("برای حذف لقب، روی پیام همان شخص ریپلای کن.")
+                        await _edit_or_reply(event, "برای حذف لقب، روی پیام همان شخص ریپلای کن.")
                     elif nicknames.pop(str(uid), None) is None:
-                        await event.reply("برای این شخص لقبی ذخیره نشده است.")
+                        await _edit_or_reply(event, "برای این شخص لقبی ذخیره نشده است.")
                     else:
                         save_config()
-                        await event.reply("لقب این شخص حذف شد.")
+                        await _edit_or_reply(event, "لقب این شخص حذف شد.")
                 else:
-                    await event.reply("دستورها: لقب افزودن نام (با ریپلای)، لقب حذف (با ریپلای)، لقب‌ها، لقب پاکسازی")
+                    await _edit_or_reply(event, "دستورها: لقب افزودن نام (با ریپلای)، لقب حذف (با ریپلای)، لقب‌ها، لقب پاکسازی")
                 return
 
             if command_text == "زمان‌بندی پاکسازی" or command_text == "زمانبندی پاکسازی":
                 config["scheduled_messages"] = []
                 save_config()
-                await event.reply("همه پیام‌های زمان‌بندی‌شده لغو شدند.")
+                await _edit_or_reply(event, "همه پیام‌های زمان‌بندی‌شده لغو شدند.")
                 return
 
             if command_text.startswith("زمان‌بندی ") or command_text.startswith("زمانبندی "):
                 raw = command_text.split(" ", 1)[1].strip()
                 parts_job = raw.split(maxsplit=3)
                 if len(parts_job) < 4:
-                    await event.reply("فرمت: زمان‌بندی 2026-12-13 19:30 @user متن پیام\nبرای گروه: g:@group")
+                    await _edit_or_reply(event, "فرمت: زمان‌بندی 2026-12-13 19:30 @user متن پیام\nبرای گروه: g:@group")
                     return
                 date_part, time_part, target, message_body = parts_job
                 try:
@@ -2399,9 +2484,9 @@ async def on_message(client, event):
                     config.setdefault("scheduled_messages", []).append(job)
                     save_config()
                     start_scheduler()
-                    await event.reply("پیام زمان‌بندی شد. برای لغو همه پیام‌های زمان‌بندی‌شده: زمان‌بندی پاکسازی")
+                    await _edit_or_reply(event, "پیام زمان‌بندی شد. برای لغو همه پیام‌های زمان‌بندی‌شده: زمان‌بندی پاکسازی")
                 except Exception as exc:
-                    await event.reply(f"زمان‌بندی انجام نشد: {exc}")
+                    await _edit_or_reply(event, f"زمان‌بندی انجام نشد: {exc}")
                 return
 
             if command_text == "اطلاعات" or command_text.startswith("اطلاعات "):
@@ -2413,7 +2498,7 @@ async def on_message(client, event):
                     if raw_id.isdigit():
                         target_id = int(raw_id)
                     else:
-                        await event.reply(
+                        await _edit_or_reply(event, 
                             "آیدی باید عددی باشد. نمونه: .اطلاعات 123456789"
                         )
                         return
@@ -2445,7 +2530,7 @@ async def on_message(client, event):
                                 break
 
                     if target_id is None:
-                        await event.reply(
+                        await _edit_or_reply(event, 
                             "روی پیام کاربر ریپلای کن و .اطلاعات بزن، "
                             "یا از .اطلاعات آیدی_عددی استفاده کن."
                         )
@@ -2455,7 +2540,7 @@ async def on_message(client, event):
                     user = await client.get_user(target_id)
 
                     if user is None:
-                        await event.reply(
+                        await _edit_or_reply(event, 
                             "اطلاعات این کاربر دریافت نشد؛ آیدی یا دسترسی را بررسی کن."
                         )
                         return
@@ -2495,11 +2580,11 @@ async def on_message(client, event):
                             f"تأییدشده: {'بله' if verified else 'خیر'}"
                         )
 
-                    await event.reply("\n".join(lines))
+                    await _edit_or_reply(event, "\n".join(lines))
 
                 except Exception:
                     logging.exception("دریافت اطلاعات کاربر ناموفق بود.")
-                    await event.reply(
+                    await _edit_or_reply(event, 
                         "دریافت اطلاعات ناموفق بود. ممکن است آیدی در دسترس "
                         "نباشد یا API اجازهٔ دریافت اطلاعات را ندهد."
                     )
@@ -2513,7 +2598,7 @@ async def on_message(client, event):
                     my_id = getattr(me, "id", None)
                     saved_chat_ids = {str(my_id), "me"}
                     if not is_outgoing or my_id is None or str(chat_id) not in saved_chat_ids:
-                        await event.reply(
+                        await _edit_or_reply(event, 
                             "برای ارسال همگانی، متن را در پیام‌های ذخیره‌شده بنویس؛ "
                             "سپس روی همان متن ریپلای کن و دستور «ارسال همگانی» را بفرست."
                         )
@@ -2533,7 +2618,7 @@ async def on_message(client, event):
                         ).strip()
 
                     if not message:
-                        await event.reply(
+                        await _edit_or_reply(event, 
                             "متن قابل‌ارسالی پیدا نشد. در پیام‌های ذخیره‌شده روی پیام متنی ریپلای کن."
                         )
                         return
@@ -2567,10 +2652,10 @@ async def on_message(client, event):
                         recipients.append(dialog_id)
 
                     if not recipients:
-                        await event.reply("هیچ پیوی یا گروه قابل‌ارسالی در فهرست گفتگوها پیدا نشد.")
+                        await _edit_or_reply(event, "هیچ پیوی یا گروه قابل‌ارسالی در فهرست گفتگوها پیدا نشد.")
                         return
 
-                    status_message = await event.reply(
+                    status_message = await _edit_or_reply(event, 
                         f"ارسال همگانی در حال انجام است...\n"
                         f"تعداد مقصدها: {len(recipients)}\n"
                         "برای هر پیوی و گروه فقط یک پیام ارسال می‌شود."
@@ -2603,14 +2688,14 @@ async def on_message(client, event):
                             await status_edit(final_report)
                         except Exception:
                             logging.warning("ویرایش پیام وضعیت ارسال همگانی پشتیبانی نشد؛ گزارش جداگانه ارسال می‌شود.", exc_info=True)
-                            await event.reply(final_report)
+                            await _edit_or_reply(event, final_report)
                     else:
-                        await event.reply(final_report)
+                        await _edit_or_reply(event, final_report)
                 except asyncio.CancelledError:
                     raise
                 except Exception:
                     logging.exception("ارسال همگانی ناموفق بود.")
-                    await event.reply(
+                    await _edit_or_reply(event, 
                         "ارسال همگانی به‌دلیل خطای دریافت گفتگوها یا API متوقف شد؛ "
                         "گزارش خطا در لاگ ثبت شد."
                     )
@@ -2629,44 +2714,44 @@ async def on_message(client, event):
                         banner_text = (getattr(reply_message, "raw_text", None)
                                        or getattr(reply_message, "message", None) or "").strip()
                     if not banner_text:
-                        await event.reply("روی متن بنر ریپلای کن و دستور .بنر تنظیم را بفرست.")
+                        await _edit_or_reply(event, "روی متن بنر ریپلای کن و دستور .بنر تنظیم را بفرست.")
                     else:
                         config["banner_text"] = banner_text
                         save_config()
-                        await event.reply("متن بنر ذخیره شد.")
+                        await _edit_or_reply(event, "متن بنر ذخیره شد.")
                 elif banner_command == "روشن":
                     if not str(config.get("banner_text", "")).strip():
-                        await event.reply("اول متن را با ریپلای و دستور .بنر تنظیم ذخیره کن.")
+                        await _edit_or_reply(event, "اول متن را با ریپلای و دستور .بنر تنظیم ذخیره کن.")
                     else:
                         config["banner_enabled"] = True
                         save_config()
                         if await start_banner_loop():
-                            await event.reply("بنر روشن شد و برای همه گروه‌هایی که حساب عضو آن‌هاست ارسال می‌شود.")
+                            await _edit_or_reply(event, "بنر روشن شد و برای همه گروه‌هایی که حساب عضو آن‌هاست ارسال می‌شود.")
                         else:
                             config["banner_enabled"] = False
                             save_config()
-                            await event.reply("چرخه بنر شروع نشد؛ متن بنر را بررسی کن.")
+                            await _edit_or_reply(event, "چرخه بنر شروع نشد؛ متن بنر را بررسی کن.")
                 elif banner_command == "خاموش":
                     await stop_banner_loop()
-                    await event.reply("ارسال خودکار بنر خاموش شد.")
+                    await _edit_or_reply(event, "ارسال خودکار بنر خاموش شد.")
                 elif banner_command.startswith("فاصله "):
                     raw = banner_command[len("فاصله "):].strip()
                     match = re.fullmatch(r"(\d+)\s*(ثانیه|ثانیه‌ای|دقیقه|دقیقه‌ای)?", raw)
                     if not match:
-                        await event.reply("فرمت: .بنر فاصله ۳۰ ثانیه یا .بنر فاصله ۵ دقیقه")
+                        await _edit_or_reply(event, "فرمت: .بنر فاصله ۳۰ ثانیه یا .بنر فاصله ۵ دقیقه")
                     else:
                         amount = int(match.group(1))
                         unit = match.group(2) or "دقیقه"
                         seconds = amount * (60 if unit.startswith("دقیقه") else 1)
                         if not 10 <= seconds <= 30 * 24 * 60 * 60:
-                            await event.reply("فاصله باید حداقل ۱۰ ثانیه و حداکثر ۳۰ روز باشد.")
+                            await _edit_or_reply(event, "فاصله باید حداقل ۱۰ ثانیه و حداکثر ۳۰ روز باشد.")
                         else:
                             config["banner_interval_seconds"] = seconds
                             save_config()
                             shown = f"{amount} {'دقیقه' if unit.startswith('دقیقه') else 'ثانیه'}"
-                            await event.reply(f"فاصله ارسال بنر روی {shown} تنظیم شد.")
+                            await _edit_or_reply(event, f"فاصله ارسال بنر روی {shown} تنظیم شد.")
                 else:
-                    await event.reply("فقط این دستورها فعال‌اند:\n.بنر تنظیم (با ریپلای)\n.بنر روشن\n.بنر فاصله ۳۰ ثانیه / .بنر فاصله ۵ دقیقه\n.بنر خاموش")
+                    await _edit_or_reply(event, "فقط این دستورها فعال‌اند:\n.بنر تنظیم (با ریپلای)\n.بنر روشن\n.بنر فاصله ۳۰ ثانیه / .بنر فاصله ۵ دقیقه\n.بنر خاموش")
                 return
 
             # LOVE_FEATURE_V1: تنظیمات عشق
@@ -2680,7 +2765,7 @@ async def on_message(client, event):
                         logging.exception("خواندن پیام برای تنظیم عشق ناموفق بود.")
 
                 if reply_message is None:
-                    await event.reply(
+                    await _edit_or_reply(event, 
                         "برای تنظیم عشق، روی پیام شخص موردنظر ریپلای کن و بنویس: "
                         ".تنظیم عشق"
                     )
@@ -2692,7 +2777,7 @@ async def on_message(client, event):
                     uid = getattr(reply_message, "sender_id", None)
 
                 if uid is None:
-                    await event.reply("شناسه فرستنده پیام ریپلای‌شده پیدا نشد.")
+                    await _edit_or_reply(event, "شناسه فرستنده پیام ریپلای‌شده پیدا نشد.")
                     return
 
                 my_id = None
@@ -2703,7 +2788,7 @@ async def on_message(client, event):
                     logging.exception("بررسی شناسه حساب ناموفق بود.")
 
                 if my_id is not None and str(uid) == str(my_id):
-                    await event.reply("نمی‌توانی حساب خودت را هدف عشق انتخاب کنی.")
+                    await _edit_or_reply(event, "نمی‌توانی حساب خودت را هدف عشق انتخاب کنی.")
                     return
 
                 targets = config.get("love_target_ids", [])
@@ -2750,7 +2835,7 @@ async def on_message(client, event):
                     "╰━━━━━━━ ♡ ━━━━━━━╯"
                 )
 
-                await event.reply(welcome_text)
+                await _edit_or_reply(event, welcome_text)
                 return
 
             elif command_text == "عشق افراد":
@@ -2763,11 +2848,11 @@ async def on_message(client, event):
                 targets = list(dict.fromkeys(str(x) for x in targets if str(x).strip()))
 
                 if not targets:
-                    await event.reply("فهرست عشق خالی است. روی پیام فرد ریپلای کن و .تنظیم عشق را بزن.")
+                    await _edit_or_reply(event, "فهرست عشق خالی است. روی پیام فرد ریپلای کن و .تنظیم عشق را بزن.")
                 else:
                     lines = ["💗 فهرست افراد انتخاب‌شده:"]
                     lines.extend(f"{i}. {uid}" for i, uid in enumerate(targets, 1))
-                    await event.reply("\n".join(lines))
+                    await _edit_or_reply(event, "\n".join(lines))
                 return
 
             elif command_text == "عشق حذف":
@@ -2785,7 +2870,7 @@ async def on_message(client, event):
                     uid = getattr(reply_message, "sender_id", None)
 
                 if uid is None:
-                    await event.reply("برای حذف، روی پیام فرد موردنظر ریپلای کن و .عشق حذف را بزن.")
+                    await _edit_or_reply(event, "برای حذف، روی پیام فرد موردنظر ریپلای کن و .عشق حذف را بزن.")
                 else:
                     targets = config.get("love_target_ids", [])
                     if not isinstance(targets, list):
@@ -2796,7 +2881,7 @@ async def on_message(client, event):
                     targets = list(dict.fromkeys(str(x) for x in targets if str(x).strip()))
 
                     if str(uid) not in targets:
-                        await event.reply("این فرد در فهرست عشق نیست.")
+                        await _edit_or_reply(event, "این فرد در فهرست عشق نیست.")
                     else:
                         targets.remove(str(uid))
                         config["love_target_ids"] = targets
@@ -2804,7 +2889,7 @@ async def on_message(client, event):
                         if not targets:
                             config["love_enabled"] = False
                         save_config()
-                        await event.reply(f"فرد حذف شد. افراد باقی‌مانده: {len(targets)}")
+                        await _edit_or_reply(event, f"فرد حذف شد. افراد باقی‌مانده: {len(targets)}")
                 return
 
             elif command_text == "عشق روشن":
@@ -2817,17 +2902,17 @@ async def on_message(client, event):
                 targets = list(dict.fromkeys(str(x) for x in targets if str(x).strip()))
 
                 if not targets:
-                    await event.reply("اول روی پیام فرد موردنظر ریپلای کن و .تنظیم عشق را بزن.")
+                    await _edit_or_reply(event, "اول روی پیام فرد موردنظر ریپلای کن و .تنظیم عشق را بزن.")
                 elif not LOVE_MESSAGES_FILE.exists():
-                    await event.reply("فایل love_messages.json پیدا نشد.")
+                    await _edit_or_reply(event, "فایل love_messages.json پیدا نشد.")
                 else:
                     messages = load_love_messages()
                     if not messages:
-                        await event.reply("فایل پیام‌ها خالی یا ناخواناست.")
+                        await _edit_or_reply(event, "فایل پیام‌ها خالی یا ناخواناست.")
                     else:
                         config["love_enabled"] = True
                         save_config()
-                        await event.reply(
+                        await _edit_or_reply(event, 
                             f"پاسخ عاشقانه برای {len(targets)} نفر روشن شد. "
                             f"تعداد پیام‌های در دسترس: {len(messages)}\n"
                             "با پیام جدید هر فرد انتخاب‌شده، یک پاسخ تصادفی ارسال می‌شود."
@@ -2837,7 +2922,7 @@ async def on_message(client, event):
             elif command_text == "عشق خاموش":
                 config["love_enabled"] = False
                 save_config()
-                await event.reply("پاسخ عاشقانه خاموش شد.")
+                await _edit_or_reply(event, "پاسخ عاشقانه خاموش شد.")
                 return
 
             elif command_text == "عشق وضعیت":
@@ -2848,7 +2933,7 @@ async def on_message(client, event):
                 if old_id and old_id not in [str(x) for x in targets]:
                     targets.append(old_id)
                 targets = list(dict.fromkeys(str(x) for x in targets if str(x).strip()))
-                await event.reply(
+                await _edit_or_reply(event, 
                     "وضعیت قابلیت عشق\n"
                     f"فعال: {'بله' if config.get('love_enabled') else 'خیر'}\n"
                     f"تعداد افراد انتخاب‌شده: {len(targets)}\n"
@@ -2860,10 +2945,10 @@ async def on_message(client, event):
             elif command_text == "عشق متن":
                 messages = load_love_messages()
                 if not messages:
-                    await event.reply("پیامی برای نمایش پیدا نشد.")
+                    await _edit_or_reply(event, "پیامی برای نمایش پیدا نشد.")
                 else:
                     samples = random.sample(messages, min(3, len(messages)))
-                    await event.reply("نمونه پیام‌های عاشقانه:\n\n" + "\n\n".join(samples))
+                    await _edit_or_reply(event, "نمونه پیام‌های عاشقانه:\n\n" + "\n\n".join(samples))
                 return
 
             elif command_text == "عشق پاکسازی":
@@ -2872,7 +2957,7 @@ async def on_message(client, event):
                 config["love_target_ids"] = []
                 save_config()
                 love_last_reply.clear()
-                await event.reply("فهرست افراد انتخاب‌شده پاک شد و قابلیت عشق خاموش شد.")
+                await _edit_or_reply(event, "فهرست افراد انتخاب‌شده پاک شد و قابلیت عشق خاموش شد.")
                 return
 
             enemy_data = enemy_feature.data
@@ -2881,13 +2966,13 @@ async def on_message(client, event):
                 reply_message, uid = await _reply_sender_id(event)
 
                 if reply_message is None:
-                    await event.reply(
+                    await _edit_or_reply(event, 
                         "برای این دستور باید روی پیام کاربر ریپلای کنی."
                     )
                     return
 
                 if uid is None:
-                    await event.reply(
+                    await _edit_or_reply(event, 
                         "شناسه فرستنده از پیام ریپلای‌شده قابل تشخیص نیست."
                     )
                     return
@@ -2897,46 +2982,46 @@ async def on_message(client, event):
                 if command_text == "تنظیم دشمن":
                     if enemy_feature.add_enemy(uid):
                         ENEMY_IDS = ENEMY_IDS | {uid}
-                        await event.reply("یه خار کونی مادر جنده به لیست گایش‌ها پیوست 👺✨")
+                        await _edit_or_reply(event, "یه خار کونی مادر جنده به لیست گایش‌ها پیوست 👺✨")
                     else:
-                        await event.reply("این کاربر قبلاً ثبت شده است.")
+                        await _edit_or_reply(event, "این کاربر قبلاً ثبت شده است.")
                 else:
                     if enemy_feature.remove_enemy(uid):
                         ENEMY_IDS = ENEMY_IDS - {uid}
-                        await event.reply(f"کاربر {uid} از فهرست دشمن‌ها حذف شد.")
+                        await _edit_or_reply(event, f"کاربر {uid} از فهرست دشمن‌ها حذف شد.")
                     else:
-                        await event.reply("این کاربر در فهرست دشمن‌ها نیست.")
+                        await _edit_or_reply(event, "این کاربر در فهرست دشمن‌ها نیست.")
                 return
 
             elif command_text == "لیست دشمن":
                 enemies = enemy_data["enemies"]
                 listing = "\n".join(f"• {uid}" for uid in enemies)
-                await event.reply("لیست گایش‌ها:\n" + (listing or "لیست خالی است."))
+                await _edit_or_reply(event, "لیست گایش‌ها:\n" + (listing or "لیست خالی است."))
                 return
 
             elif command_text == "افزودن فحش":
                 reply_message, _ = await _reply_sender_id(event)
                 phrase = (getattr(reply_message, "raw_text", None) or "").strip() if reply_message else ""
                 if not phrase:
-                    await event.reply("برای افزودن فحش، روی یک پیام متنی ریپلای کن و دستور «افزودن فحش» را بفرست.")
+                    await _edit_or_reply(event, "برای افزودن فحش، روی یک پیام متنی ریپلای کن و دستور «افزودن فحش» را بفرست.")
                 elif enemy_feature.add_phrase(phrase):
-                    await event.reply("✅ متن با موفقیت به لیست فحش‌ها اضافه شد.")
+                    await _edit_or_reply(event, "✅ متن با موفقیت به لیست فحش‌ها اضافه شد.")
                 else:
-                    await event.reply("این متن قبلاً توی لیست فحش‌ها هست.")
+                    await _edit_or_reply(event, "این متن قبلاً توی لیست فحش‌ها هست.")
                 return
 
             elif command_text.startswith("حذف فحش "):
                 phrase = command_text[len("حذف فحش "):].strip()
                 if enemy_feature.remove_phrase(phrase):
-                    await event.reply("متن از لیست فحش‌ها حذف شد.")
+                    await _edit_or_reply(event, "متن از لیست فحش‌ها حذف شد.")
                 else:
-                    await event.reply("این متن در فهرست وجود ندارد.")
+                    await _edit_or_reply(event, "این متن در فهرست وجود ندارد.")
                 return
 
             elif command_text == "لیست فحش":
                 phrases = enemy_data["phrases"]
                 if not phrases:
-                    await event.reply("هنوز متنی اضافه نشده است.")
+                    await _edit_or_reply(event, "هنوز متنی اضافه نشده است.")
                     return
 
                 listing = "\n".join(
@@ -2951,52 +3036,52 @@ async def on_message(client, event):
                 ]
 
                 for page, chunk in enumerate(chunks, 1):
-                    await event.reply(
+                    await _edit_or_reply(event, 
                         f"فهرست فحش | بخش {page}/{len(chunks)}\n{chunk}"
                     )
                 return
 
             elif command_text == "پاکسازی فحش":
                 enemy_feature.clear_phrases()
-                await event.reply("تمام متن‌های پاسخ پاک شدند.")
+                await _edit_or_reply(event, "تمام متن‌های پاسخ پاک شدند.")
                 return
 
             elif command_text == "فحش روشن":
                 enemy_feature.set_enabled(True)
-                await event.reply("ارسال دستی فحش فعال شد؛ برای ارسال باید روی پیام فرد ریپلای کنی و «فحش ارسال» را بزنی.")
+                await _edit_or_reply(event, "ارسال دستی فحش فعال شد؛ برای ارسال باید روی پیام فرد ریپلای کنی و «فحش ارسال» را بزنی.")
                 return
 
             elif command_text == "فحش خاموش":
                 enemy_feature.set_enabled(False)
-                await event.reply("ارسال دستی فحش غیرفعال شد.")
+                await _edit_or_reply(event, "ارسال دستی فحش غیرفعال شد.")
                 return
 
             elif command_text == "فحش ارسال":
                 if not enemy_feature.data.get("enabled", False):
-                    await event.reply("ابتدا ارسال دستی را با «فحش روشن» فعال کن.")
+                    await _edit_or_reply(event, "ابتدا ارسال دستی را با «فحش روشن» فعال کن.")
                     return
                 target_message = await event.get_reply_message()
                 if target_message is None:
-                    await event.reply("برای ارسال، روی پیام فرد موردنظر ریپلای کن و «فحش ارسال» را بفرست.")
+                    await _edit_or_reply(event, "برای ارسال، روی پیام فرد موردنظر ریپلای کن و «فحش ارسال» را بفرست.")
                     return
                 phrase = enemy_feature.random_phrase()
                 if not phrase:
-                    await event.reply("فهرست فحش خالی است؛ ابتدا با «افزودن فحش» متن اضافه کن.")
+                    await _edit_or_reply(event, "فهرست فحش خالی است؛ ابتدا با «افزودن فحش» متن اضافه کن.")
                     return
                 target_message_id = getattr(target_message, "id", None)
                 if target_message_id is None:
-                    await event.reply("شناسه پیام هدف دریافت نشد؛ ارسال انجام نشد.")
+                    await _edit_or_reply(event, "شناسه پیام هدف دریافت نشد؛ ارسال انجام نشد.")
                     return
                 try:
                     await client.send_message(chat_id, phrase, reply_to=target_message_id)
-                    await event.reply("پیام انتخاب‌شده برای همان فرد ارسال شد.")
+                    await _edit_or_reply(event, "پیام انتخاب‌شده برای همان فرد ارسال شد.")
                 except Exception:
                     logging.exception("Manual profanity send failed")
-                    await event.reply("ارسال انجام نشد؛ جزئیات خطا در گزارش برنامه ثبت شد.")
+                    await _edit_or_reply(event, "ارسال انجام نشد؛ جزئیات خطا در گزارش برنامه ثبت شد.")
                 return
 
             elif command_text == "وضعیت دشمن":
-                await event.reply(
+                await _edit_or_reply(event, 
                     "وضعیت دشمن‌ها\n"
                     f"ارسال دستی: {'روشن' if enemy_data['enabled'] else 'خاموش'}\n"
                     f"تعداد دشمن‌ها: {len(enemy_data['enemies'])}\n"
@@ -3008,22 +3093,22 @@ async def on_message(client, event):
                 new_text = command_text[len("ویرایش "):].strip()
                 reply_msg, _ = await _reply_sender_id(event)
                 if reply_msg is None or not new_text:
-                    await event.reply("روی پیام خودت ریپلای کن و بنویس: ویرایش متن جدید")
+                    await _edit_or_reply(event, "روی پیام خودت ریپلای کن و بنویس: ویرایش متن جدید")
                     return
                 try:
                     edit_method = getattr(reply_msg, "edit", None)
                     if not callable(edit_method):
                         raise RuntimeError("نسخه فعلی API ویرایش پیام را در این پیام ارائه نمی‌کند.")
                     await edit_method(new_text)
-                    await event.reply("پیام ویرایش شد.")
+                    await _edit_or_reply(event, "پیام ویرایش شد.")
                 except Exception as exc:
-                    await event.reply(f"ویرایش پیام ناموفق بود: {exc}")
+                    await _edit_or_reply(event, f"ویرایش پیام ناموفق بود: {exc}")
                 return
 
             if command_text.startswith("پاکسازی "):
                 mode = command_text[len("پاکسازی "):].strip()
                 if mode not in ("همه",) and not mode:
-                    await event.reply("فرمت: پاکسازی همه یا پاکسازی کلمه‌موردنظر")
+                    await _edit_or_reply(event, "فرمت: پاکسازی همه یا پاکسازی کلمه‌موردنظر")
                     return
                 try:
                     messages = await client.get_messages(chat_id, limit=100)
@@ -3037,9 +3122,9 @@ async def on_message(client, event):
                                 own_ids.append(mid)
                     if own_ids:
                         await client.delete_messages(chat_id, own_ids)
-                    await event.reply(f"تعداد {len(own_ids)} پیام خودت حذف شد.")
+                    await _edit_or_reply(event, f"تعداد {len(own_ids)} پیام خودت حذف شد.")
                 except Exception as exc:
-                    await event.reply(f"پاکسازی ناموفق بود: {exc}")
+                    await _edit_or_reply(event, f"پاکسازی ناموفق بود: {exc}")
                 return
 
 
@@ -3049,16 +3134,16 @@ async def on_message(client, event):
                 modes = _active_format_modes()
                 if parts in (["خاموش"], ["off"]):
                     modes = []
-                    await event.reply("همه قالب‌های پیام خاموش شدند.")
+                    await _edit_or_reply(event, "همه قالب‌های پیام خاموش شدند.")
                 elif len(parts) == 2 and parts[0] in ("روشن", "خاموش") and parts[1] in ("bold", "mono", "quote"):
                     selected = parts[1]
                     if parts[0] == "روشن" and selected not in modes:
                         modes.append(selected)
                     elif parts[0] == "خاموش":
                         modes = [m for m in modes if m != selected]
-                    await event.reply(f"قالب‌های فعال: {', '.join(modes) if modes else 'هیچ‌کدام'}")
+                    await _edit_or_reply(event, f"قالب‌های فعال: {', '.join(modes) if modes else 'هیچ‌کدام'}")
                 else:
-                    await event.reply("فرمت: قالب روشن bold|mono|quote یا قالب خاموش bold|mono|quote یا قالب خاموش")
+                    await _edit_or_reply(event, "فرمت: قالب روشن bold|mono|quote یا قالب خاموش bold|mono|quote یا قالب خاموش")
                     return
                 config["format_modes"] = modes
                 config["format_mode"] = "off" if not modes else ",".join(modes)
@@ -3069,18 +3154,18 @@ async def on_message(client, event):
             if command_text.strip() == "سیو گیف":
                 reply_msg = await event.get_reply_message()
                 if not reply_msg:
-                    await event.reply("برای ذخیره گیف، روی همان گیف ریپلای کن.")
+                    await _edit_or_reply(event, "برای ذخیره گیف، روی همان گیف ریپلای کن.")
                     return
                 try:
                     if not getattr(reply_msg, "gif", None):
-                        await event.reply("پیام انتخاب‌شده گیف نیست.")
+                        await _edit_or_reply(event, "پیام انتخاب‌شده گیف نیست.")
                         return
                     me = await client.get_me()
                     await client.send_file(me.id, reply_msg.media)
-                    await event.reply("گیف با موفقیت به پیام‌های ذخیره‌شده منتقل شد. ✅")
+                    await _edit_or_reply(event, "گیف با موفقیت به پیام‌های ذخیره‌شده منتقل شد. ✅")
                 except Exception:
                     logging.exception("Save GIF failed")
-                    await event.reply("ذخیره گیف ناموفق بود؛ خطا در گزارش برنامه ثبت شد.")
+                    await _edit_or_reply(event, "ذخیره گیف ناموفق بود؛ خطا در گزارش برنامه ثبت شد.")
                 return
 
             # Shared media-save commands: keep the original GIF handler above untouched.
@@ -3103,30 +3188,30 @@ async def on_message(client, event):
             if command_text.strip() in ("ذخیره متن", "سیو متن"):
                 reply_msg = await event.get_reply_message()
                 if reply_msg is None:
-                    await event.reply("برای ذخیره متن، روی پیام متنی ریپلای کن.")
+                    await _edit_or_reply(event, "برای ذخیره متن، روی پیام متنی ریپلای کن.")
                     return
                 body = (getattr(reply_msg, "raw_text", None) or getattr(reply_msg, "message", None) or "").strip()
                 if not body:
-                    await event.reply("پیام انتخاب‌شده متن ندارد.")
+                    await _edit_or_reply(event, "پیام انتخاب‌شده متن ندارد.")
                     return
                 try:
                     me = await client.get_me()
                     await client.send_message(me.id, body)
-                    await event.reply("متن با موفقیت به پیام‌های ذخیره‌شده منتقل شد. ✅")
+                    await _edit_or_reply(event, "متن با موفقیت به پیام‌های ذخیره‌شده منتقل شد. ✅")
                 except Exception:
                     logging.exception("Save text failed")
-                    await event.reply("ذخیره متن ناموفق بود؛ خطا در گزارش برنامه ثبت شد.")
+                    await _edit_or_reply(event, "ذخیره متن ناموفق بود؛ خطا در گزارش برنامه ثبت شد.")
                 return
 
             save_media_kind = save_media_commands.get(command_text.strip())
             if save_media_kind:
                 reply_msg = await event.get_reply_message()
                 if not reply_msg:
-                    await event.reply(f"برای ذخیره {save_media_kind}، روی همان پیام ریپلای کن.")
+                    await _edit_or_reply(event, f"برای ذخیره {save_media_kind}، روی همان پیام ریپلای کن.")
                     return
                 try:
                     if not getattr(reply_msg, "media", None):
-                        await event.reply("پیام انتخاب‌شده رسانه یا فایل قابل ذخیره ندارد.")
+                        await _edit_or_reply(event, "پیام انتخاب‌شده رسانه یا فایل قابل ذخیره ندارد.")
                         return
                     me = await client.get_me()
                     # Reuse the original GIF save/send pattern; keep video notes round.
@@ -3134,24 +3219,24 @@ async def on_message(client, event):
                         await client.send_file(me.id, reply_msg.media, video_note=True)
                     else:
                         await client.send_file(me.id, reply_msg.media)
-                    await event.reply(f"{save_media_kind.capitalize()} با موفقیت به پیام‌های ذخیره‌شده منتقل شد. ✅")
+                    await _edit_or_reply(event, f"{save_media_kind.capitalize()} با موفقیت به پیام‌های ذخیره‌شده منتقل شد. ✅")
                 except Exception:
                     logging.exception("Save media failed: %s", save_media_kind)
-                    await event.reply(f"ذخیره {save_media_kind} ناموفق بود؛ جزئیات در گزارش برنامه ثبت شد.")
+                    await _edit_or_reply(event, f"ذخیره {save_media_kind} ناموفق بود؛ جزئیات در گزارش برنامه ثبت شد.")
                 return
 
             if command_text.strip() == "سیو":
                 reply_msg = await event.get_reply_message()
                 if not reply_msg:
-                    await event.reply("برای ذخیره، روی پیام موردنظر ریپلای کن.")
+                    await _edit_or_reply(event, "برای ذخیره، روی پیام موردنظر ریپلای کن.")
                     return
                 try:
                     me = await client.get_me()
                     await client.forward_messages(me.id, reply_msg)
-                    await event.reply("پیام کامل، شامل متن، کپشن و رسانه، در پیام‌های ذخیره‌شده ارسال شد.")
+                    await _edit_or_reply(event, "پیام کامل، شامل متن، کپشن و رسانه، در پیام‌های ذخیره‌شده ارسال شد.")
                 except Exception:
                     logging.exception("Save message failed")
-                    await event.reply("ذخیره پیام ناموفق بود؛ خطا در گزارش برنامه ثبت شد.")
+                    await _edit_or_reply(event, "ذخیره پیام ناموفق بود؛ خطا در گزارش برنامه ثبت شد.")
                 return
 
             # UNIFIED_SPAM_HANDLER
@@ -3159,25 +3244,25 @@ async def on_message(client, event):
                 task = spam_tasks.get(chat_id)
                 if task and not task.done():
                     task.cancel()
-                    await event.reply("ارسال متوقف شد.")
+                    await _edit_or_reply(event, "ارسال متوقف شد.")
                 else:
-                    await event.reply("ارسال فعالی وجود ندارد.")
+                    await _edit_or_reply(event, "ارسال فعالی وجود ندارد.")
                 return
 
             if command_text.startswith("اسپم"):
                 spam_parts = command_text.split(maxsplit=2)
 
                 if len(spam_parts) < 2 or not spam_parts[1].isdigit():
-                    await event.reply("فرمت: روی پیام ریپلای کن و بنویس .اسپم 10")
+                    await _edit_or_reply(event, "فرمت: روی پیام ریپلای کن و بنویس .اسپم 10")
                     return
 
                 count = int(spam_parts[1])
                 if not 1 <= count <= 1100000:
-                    await event.reply("تعداد باید بین ۱ تا ۱۰ باشد.")
+                    await _edit_or_reply(event, "تعداد باید بین ۱ تا ۱۰ باشد.")
                     return
 
                 if chat_id in spam_tasks and not spam_tasks[chat_id].done():
-                    await event.reply("یک ارسال در حال اجراست.")
+                    await _edit_or_reply(event, "یک ارسال در حال اجراست.")
                     return
 
                 reply_msg = await event.get_reply_message()
@@ -3189,7 +3274,7 @@ async def on_message(client, event):
                     spam_text = spam_parts[2]
                     reply_message_id = getattr(reply_msg, "id", None)
                     if reply_message_id is None:
-                        await event.reply("شناسه پیام موردنظر برای ریپلای دریافت نشد.")
+                        await _edit_or_reply(event, "شناسه پیام موردنظر برای ریپلای دریافت نشد.")
                         return
 
                     async def run_reply_text_spam():
@@ -3207,7 +3292,7 @@ async def on_message(client, event):
                             spam_tasks.pop(chat_id, None)
 
                     spam_tasks[chat_id] = _spawn_task(run_reply_text_spam())
-                    await event.reply(f"ارسال {count} پاسخ «{spam_text}» به پیام انتخاب‌شده شروع شد.")
+                    await _edit_or_reply(event, f"ارسال {count} پاسخ «{spam_text}» به پیام انتخاب‌شده شروع شد.")
                     return
 
                 # اگر فقط ریپلای شده باشد، رفتار قبلیِ تکرار همان پیام حفظ می‌شود.
@@ -3217,7 +3302,7 @@ async def on_message(client, event):
                         if getattr(reply_msg, "media", None):
                             media_path = await reply_msg.download_media()
                             if not media_path:
-                                await event.reply("دانلود فایل پیام ناموفق بود.")
+                                await _edit_or_reply(event, "دانلود فایل پیام ناموفق بود.")
                                 return
 
                         async def run_reply_spam():
@@ -3248,12 +3333,12 @@ async def on_message(client, event):
                                 spam_tasks.pop(chat_id, None)
 
                         spam_tasks[chat_id] = _spawn_task(run_reply_spam())
-                        await event.reply(f"ارسال مجدد پیام {count} بار شروع شد.")
+                        await _edit_or_reply(event, f"ارسال مجدد پیام {count} بار شروع شد.")
                         return
 
                     except Exception:
                         logging.exception("Reply spam setup failed")
-                        await event.reply("آماده‌سازی پیام برای ارسال ناموفق بود.")
+                        await _edit_or_reply(event, "آماده‌سازی پیام برای ارسال ناموفق بود.")
                         return
 
                 # سازگاری با دستور قدیمی .اسپم 5 متن
@@ -3273,10 +3358,10 @@ async def on_message(client, event):
                             spam_tasks.pop(chat_id, None)
 
                     spam_tasks[chat_id] = _spawn_task(run_text_spam())
-                    await event.reply(f"ارسال {count} پیام شروع شد.")
+                    await _edit_or_reply(event, f"ارسال {count} پیام شروع شد.")
                     return
 
-                await event.reply("ابتدا روی یک پیام ریپلای کن و سپس .اسپم 10 بفرست.")
+                await _edit_or_reply(event, "ابتدا روی یک پیام ریپلای کن و سپس .اسپم 10 بفرست.")
                 return
 
             parts = text.split(maxsplit=1)
@@ -3335,10 +3420,17 @@ async def on_message(client, event):
                 except Exception:
                     logging.exception("دریافت شناسه حساب برای پنل ناموفق بود.")
                     panel_text += "\nآیدی حساب: دریافت نشد.\nبرای صفحه بعد بنویس: پنل ۲"
-                await event.edit(panel_text)
+                await _edit_or_reply(event, panel_text)
                 return
             if command_text in ("پنل2", "پنل 2", "پنل۲", "پنل ۲"):
-                await event.edit(PANEL_PAGE2 + "\n\nبرای بازگشت بنویس: پنل ۱")
+                try:
+                    me = await client.get_me()
+                    account_id = getattr(me, "id", None)
+                    panel2_text = PANEL_PAGE2 + f"\n\nآیدی حساب: {account_id if account_id is not None else 'دریافت نشد'}"
+                except Exception:
+                    logging.exception("Panel account ID unavailable.")
+                    panel2_text = PANEL_PAGE2 + "\n\nآیدی حساب: دریافت نشد."
+                await _edit_or_reply(event, panel2_text + "\n\nبرای بازگشت بنویس: پنل ۱")
                 return
             if command == "format_alias":
                 parts_fmt = argument.split()
@@ -3352,60 +3444,56 @@ async def on_message(client, event):
                     config["format_modes"] = modes_fmt
                     config["format_mode"] = "off" if not modes_fmt else ",".join(modes_fmt)
                     save_config()
-                    await event.reply(f"قالب‌های فعال: {', '.join(modes_fmt) if modes_fmt else 'هیچ‌کدام'}")
+                    await _edit_or_reply(event, f"قالب‌های فعال: {', '.join(modes_fmt) if modes_fmt else 'هیچ‌کدام'}")
                 return
 
             elif command == "ping":
-                await event.reply("𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅 | فعال است ✅")
-            elif command == "time":
+                await _edit_or_reply(event, "𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅 | فعال است ✅")
+            elif command == "time" and normalized_command == "ساعت":
                 now = iran_now()
-                clock = now.strftime("%H:%M").translate(
-                    str.maketrans("0123456789", "𝟎𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖𝟗")
-                )
-                await event.reply("\n".join([
-                    "𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅",
-                    f"ساعت: {clock}",
-                    f"تاریخ: {now.strftime('%Y-%m-%d')}"
-                ]))
+                clock = now.strftime("%H:%M").translate(str.maketrans("0123456789", "𝟎𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖𝟗"))
+                await _edit_or_reply(event, "\n".join(["**نکسورا** | 𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅", f"ساعت: {clock}", f"تاریخ: {now.strftime('%Y-%m-%d')}"]))
+            elif command == "time":
+                return
             elif command == "حالت":
                 if argument == "آفلاین روشن":
                     config["offline_mode"] = True
                     answered_chats.clear()
                     save_config()
-                    await event.reply("حالت آفلاین روشن شد.")
+                    await _edit_or_reply(event, "حالت آفلاین روشن شد.")
                 elif argument == "آفلاین خاموش":
                     config["offline_mode"] = False
                     save_config()
-                    await event.reply("حالت آفلاین خاموش شد.")
+                    await _edit_or_reply(event, "حالت آفلاین خاموش شد.")
                 else:
-                    await event.reply("فرمت: حالت آفلاین روشن یا حالت آفلاین خاموش")
+                    await _edit_or_reply(event, "فرمت: حالت آفلاین روشن یا حالت آفلاین خاموش")
                 return
             elif command == "setting":
                 if not argument.startswith("متن حالت آفلاین "):
-                    await event.reply("فرمت: تنظیم متن حالت آفلاین متن دلخواه")
+                    await _edit_or_reply(event, "فرمت: تنظیم متن حالت آفلاین متن دلخواه")
                     return
                 value = argument[len("متن حالت آفلاین "):].strip()
                 if not value:
-                    await event.reply("متن حالت آفلاین خالی است.")
+                    await _edit_or_reply(event, "متن حالت آفلاین خالی است.")
                 else:
                     config["offline_text"] = value
                     save_config()
-                    await event.reply("متن حالت آفلاین ذخیره شد.")
+                    await _edit_or_reply(event, "متن حالت آفلاین ذخیره شد.")
                 return
             elif command == "prefix":
                 new_prefix = argument.strip()
                 if not new_prefix or len(new_prefix) > 3 or any(ch.isspace() for ch in new_prefix):
-                    await event.reply("پیشوند باید ۱ تا ۳ نویسه و بدون فاصله باشد؛ نمونه: .پیشوند !")
+                    await _edit_or_reply(event, "پیشوند باید ۱ تا ۳ نویسه و بدون فاصله باشد؛ نمونه: .پیشوند !")
                 else:
                     config["prefix"] = new_prefix
                     save_config()
-                    await event.reply(f"پیشوند جدید ذخیره شد: {new_prefix}")
+                    await _edit_or_reply(event, f"پیشوند جدید ذخیره شد: {new_prefix}")
             elif command == "clockname":
                 if argument.lower() in ("on", "روشن"):
                     try:
                         me = await client.get_me()
                         if me is None:
-                            await event.reply("اطلاعات حساب دریافت نشد؛ ساعت روشن نشد.")
+                            await _edit_or_reply(event, "اطلاعات حساب دریافت نشد؛ ساعت روشن نشد.")
                             return
                         current_first = getattr(me, "first_name", None) or ""
                         current_last = getattr(me, "last_name", None) or ""
@@ -3418,17 +3506,17 @@ async def on_message(client, event):
                         config["profile_clock_random_emoji"] = False
                         save_config()
                         await start_profile_clock()
-                        await event.reply("✅ ساعت اسم با موفقیت فعال شد!\n\n⏰ زمان نمایش‌داده‌شده بر اساس ساعت ایران است و هر دقیقه به‌روزرسانی می‌شود.\n\n⚡ NEXORA SELF")
+                        await _edit_or_reply(event, "✅ ساعت اسم با موفقیت فعال شد!\n\n⏰ زمان نمایش‌داده‌شده بر اساس ساعت ایران است و هر دقیقه به‌روزرسانی می‌شود.\n\n⚡ NEXORA SELF")
                     except Exception:
                         logging.exception("روشن‌کردن ساعت پروفایل ناموفق بود.")
-                        await event.reply("روشن‌کردن ساعت ناموفق بود؛ گزارش خطا ثبت شد.")
+                        await _edit_or_reply(event, "روشن‌کردن ساعت ناموفق بود؛ گزارش خطا ثبت شد.")
                 elif argument.lower() in ("off", "خاموش"):
                     await stop_profile_clock(restore=True)
-                    await event.reply("ساعت اسم خاموش شد و نام اصلی بازگردانده شد.")
+                    await _edit_or_reply(event, "ساعت اسم خاموش شد و نام اصلی بازگردانده شد.")
                 else:
-                    await event.reply("استفاده: .ساعت‌اسم روشن یا .ساعت‌اسم خاموش")
+                    await _edit_or_reply(event, "استفاده: .ساعت‌اسم روشن یا .ساعت‌اسم خاموش")
             elif command == "status":
-                await event.reply(
+                await _edit_or_reply(event, 
                     "𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅\n"
                     f"حالت آفلاین: {'روشن' if config.get('offline_mode', True) else 'خاموش'}\n"
                     f"پیشوند: {config['prefix']}"
@@ -3446,7 +3534,7 @@ async def on_message(client, event):
                 if minutes or hours or days:
                     parts_uptime.append(f"{minutes} دقیقه")
                 parts_uptime.append(f"{seconds} ثانیه")
-                await event.reply("⏱ مدت روشن‌بودن نکسورا سلف: " + " و ".join(parts_uptime))
+                await _edit_or_reply(event, "⏱ مدت روشن‌بودن نکسورا سلف: " + " و ".join(parts_uptime))
 
             elif command == "ids":
                 message_obj = getattr(event, "message", None)
@@ -3466,13 +3554,13 @@ async def on_message(client, event):
                         f"پیام ریپلای‌شده: {getattr(replied, 'id', 'نامشخص')}",
                         f"فرستنده پیام هدف: {getattr(replied, 'sender_id', 'نامشخص')}",
                     ])
-                await event.reply("\n".join(lines_ids))
+                await _edit_or_reply(event, "\n".join(lines_ids))
 
             elif command == "media_info":
                 get_reply = getattr(event, "get_reply_message", None)
                 replied = await _maybe_await(get_reply()) if callable(get_reply) else None
                 if replied is None:
-                    await event.reply("برای دیدن مشخصات، روی پیام عکس/ویدیو/فایل ریپلای کن و .مدیا بزن.")
+                    await _edit_or_reply(event, "برای دیدن مشخصات، روی پیام عکس/ویدیو/فایل ریپلای کن و .مدیا بزن.")
                     return
                 media_obj = getattr(replied, "media", None)
                 document_obj = getattr(replied, "document", None) or getattr(media_obj, "document", None)
@@ -3522,18 +3610,18 @@ async def on_message(client, event):
                 date_value = getattr(replied, "date", None)
                 if date_value is not None:
                     lines_media.append(f"تاریخ پیام: {date_value}")
-                await event.reply("\n".join(lines_media))
+                await _edit_or_reply(event, "\n".join(lines_media))
             elif command == "blocked":
                 users = config.get("blocked_users", [])
                 if users:
                     listing = "\n".join(f"• {uid}" for uid in users)
-                    await event.reply("فهرست مسدودشده‌ها:\n" + listing)
+                    await _edit_or_reply(event, "فهرست مسدودشده‌ها:\n" + listing)
                 else:
-                    await event.reply("فهرست مسدودشده‌ها خالی است.")
+                    await _edit_or_reply(event, "فهرست مسدودشده‌ها خالی است.")
 
             elif command in ("block", "unblock"):
                 if not argument:
-                    await event.reply(
+                    await _edit_or_reply(event, 
                         "شناسه یا نام کاربری را وارد کن.\n"
                         "مثال: .مسدود 123456"
                     )
@@ -3549,60 +3637,60 @@ async def on_message(client, event):
                                 await client.block_user(entity)
                                 blocked.append(user_id)
                                 save_config()
-                            await event.reply(f"کاربر {user_id} مسدود شد.")
+                            await _edit_or_reply(event, f"کاربر {user_id} مسدود شد.")
                         else:
                             await client.unblock_user(entity)
                             if user_id in blocked:
                                 blocked.remove(user_id)
                                 save_config()
-                            await event.reply(f"مسدودی کاربر {user_id} رفع شد.")
+                            await _edit_or_reply(event, f"مسدودی کاربر {user_id} رفع شد.")
                     except Exception as e:
                         logging.warning("عملیات کاربر ناموفق بود: %s", e)
-                        await event.reply(
+                        await _edit_or_reply(event, 
                             "عملیات انجام نشد؛ شناسه یا نام کاربری را بررسی کن."
                         )
 
 
             elif command == "name":
                 if not argument:
-                    await event.reply("استفاده: .اسم نام جدید")
+                    await _edit_or_reply(event, "استفاده: .اسم نام جدید")
                     return
                 me = await client.get_me()
                 await client.update_profile(
                     first_name=argument[:64],
                     last_name=getattr(me, "last_name", None) or ""
                 )
-                await event.reply("نام حساب تغییر کرد.")
+                await _edit_or_reply(event, "نام حساب تغییر کرد.")
                 return
 
             elif command == "bio":
                 bio_arg = argument.strip()
                 if not bio_arg:
-                    await event.reply("استفاده: .بیو متن جدید")
+                    await _edit_or_reply(event, "استفاده: .بیو متن جدید")
                     return
 
                 try:
                     await client.update_profile(about=bio_arg[:250])
-                    await event.reply("بیو به‌روزرسانی شد.")
+                    await _edit_or_reply(event, "بیو به‌روزرسانی شد.")
                 except Exception:
                     logging.exception("تغییر بیو ناموفق بود.")
-                    await event.reply("تغییر بیو ناموفق بود.")
+                    await _edit_or_reply(event, "تغییر بیو ناموفق بود.")
                 return
             elif command == "seen":
                 if argument.strip() in ("خودکار روشن", "روشن"):
                     config["auto_seen_enabled"] = True
                     save_config()
-                    await event.reply("سین خودکار روشن شد.")
+                    await _edit_or_reply(event, "سین خودکار روشن شد.")
                 elif argument.strip() in ("خودکار خاموش", "خاموش"):
                     config["auto_seen_enabled"] = False
                     save_config()
-                    await event.reply("سین خودکار خاموش شد.")
+                    await _edit_or_reply(event, "سین خودکار خاموش شد.")
                 else:
                     try:
                         await client.read_chat_history(chat_id)
-                        await event.reply("درخواست سین چت انجام شد.")
+                        await _edit_or_reply(event, "درخواست سین چت انجام شد.")
                     except Exception as exc:
-                        await event.reply(f"سین انجام نشد: {exc}")
+                        await _edit_or_reply(event, f"سین انجام نشد: {exc}")
                 return
 
             elif command == "حالت":
@@ -3610,23 +3698,23 @@ async def on_message(client, event):
                     config["offline_mode"] = True
                     save_config()
                     answered_chats.clear()
-                    await event.reply("حالت آفلاین روشن شد.")
+                    await _edit_or_reply(event, "حالت آفلاین روشن شد.")
                 elif argument == "آفلاین خاموش":
                     config["offline_mode"] = False
                     save_config()
-                    await event.reply("حالت آفلاین خاموش شد.")
+                    await _edit_or_reply(event, "حالت آفلاین خاموش شد.")
                 else:
-                    await event.reply("فرمت: حالت آفلاین روشن یا حالت آفلاین خاموش")
+                    await _edit_or_reply(event, "فرمت: حالت آفلاین روشن یا حالت آفلاین خاموش")
                 return
 
             elif command == "متن" and argument.startswith("حالت آفلاین "):
                 value = argument[len("حالت آفلاین "):].strip()
                 if not value:
-                    await event.reply("متن حالت آفلاین را وارد کن.")
+                    await _edit_or_reply(event, "متن حالت آفلاین را وارد کن.")
                 else:
                     config["offline_text"] = value
                     save_config()
-                    await event.reply("متن حالت آفلاین ذخیره شد.")
+                    await _edit_or_reply(event, "متن حالت آفلاین ذخیره شد.")
                 return
 
             elif command == "convert":
@@ -3634,13 +3722,13 @@ async def on_message(client, event):
                     argument.replace("\\u200c", " ").replace("ي", "ی").replace("ك", "ک").split()
                 )
                 if normalized_argument not in ("ویدیو به ویدیو مسیج", "ویدیو مسیج"):
-                    await event.reply("روی یک ویدیو ریپلای کن و بنویس: .تبدیل ویدیو به ویدیو مسیج")
+                    await _edit_or_reply(event, "روی یک ویدیو ریپلای کن و بنویس: .تبدیل ویدیو به ویدیو مسیج")
                     return
 
                 temp_dir = None
                 try:
                     # Acknowledge immediately so download/FFmpeg delays never look like a dead command.
-                    await event.reply("⏳ ویدیو دریافت شد؛ در حال آماده‌سازی و تبدیل به ویدیو مسیج...")
+                    await _edit_or_reply(event, "⏳ ویدیو دریافت شد؛ در حال آماده‌سازی و تبدیل به ویدیو مسیج...")
                     get_reply = getattr(event, "get_reply_message", None)
                     reply_msg = await _maybe_await(get_reply()) if callable(get_reply) else None
                     if reply_msg is None:
@@ -4031,13 +4119,13 @@ async def on_message(client, event):
                         finally:
                             client._get_dc = original_get_dc
                             client._borrow_exported_sender = original_borrow_exported_sender
-                    await event.reply("✅ ویدیو مسیج با موفقیت در پیام‌های ذخیره‌شده ارسال شد.")
+                    await _edit_or_reply(event, "✅ ویدیو مسیج با موفقیت در پیام‌های ذخیره‌شده ارسال شد.")
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
                     logging.exception("Video note conversion/send failed")
                     try:
-                        await event.reply(f"❌ تبدیل ویدیو مسیج انجام نشد: {exc}")
+                        await _edit_or_reply(event, f"❌ تبدیل ویدیو مسیج انجام نشد: {exc}")
                     except Exception:
                         logging.exception("Could not send video-note failure reply")
                 finally:
@@ -4048,14 +4136,14 @@ async def on_message(client, event):
             elif command == "action":
                 action_parts = argument.split()
                 if len(action_parts) < 2 or action_parts[-1] not in ("روشن", "خاموش"):
-                    await event.reply("فرمت: اکشن تایپ روشن/خاموش، اکشن ضبط صدا روشن/خاموش، اکشن ضبط ویدیو روشن/خاموش")
+                    await _edit_or_reply(event, "فرمت: اکشن تایپ روشن/خاموش، اکشن ضبط صدا روشن/خاموش، اکشن ضبط ویدیو روشن/خاموش")
                     return
                 mode = action_parts[-1]
                 label = " ".join(action_parts[:-1])
                 action_names = {"تایپ": "typing", "ضبط صدا": "record-audio", "ضبط ویدیو": "record-video"}
                 action_name = action_names.get(label)
                 if not action_name:
-                    await event.reply("نوع اکشن شناخته نشد.")
+                    await _edit_or_reply(event, "نوع اکشن شناخته نشد.")
                     return
                 key = (str(chat_id), action_name)
                 old_task = action_tasks.get(key)
@@ -4064,14 +4152,14 @@ async def on_message(client, event):
                         old_task.cancel()
                         await asyncio.gather(old_task, return_exceptions=True)
                     action_tasks.pop(key, None)
-                    await event.reply(f"اکشن {label} خاموش شد.")
+                    await _edit_or_reply(event, f"اکشن {label} خاموش شد.")
                     return
                 if old_task and not old_task.done():
-                    await event.reply(f"اکشن {label} از قبل روشن است.")
+                    await _edit_or_reply(event, f"اکشن {label} از قبل روشن است.")
                     return
                 action_factory = getattr(client, "action", None)
                 if not callable(action_factory):
-                    await event.reply("این نوع اکشن در نسخه فعلی کتابخانه پشتیبانی نمی‌شود.")
+                    await _edit_or_reply(event, "این نوع اکشن در نسخه فعلی کتابخانه پشتیبانی نمی‌شود.")
                     return
                 async def keep_action():
                     try:
@@ -4083,14 +4171,37 @@ async def on_message(client, event):
                     finally:
                         action_tasks.pop(key, None)
                 action_tasks[key] = _spawn_task(keep_action())
-                await event.reply(f"اکشن {label} روشن شد.")
+                await _edit_or_reply(event, f"اکشن {label} روشن شد.")
                 return
 
             return
 
+        # A standalone numeric reply selects a pending font or frame.
+        if is_outgoing and text and (config.get("font_choice_pending") or config.get("frame_choice_pending")):
+            numeric=text.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹","0123456789")).strip()
+            if re.fullmatch(r"(?:[1-9][0-9]?|[1-4][0-9]{2}|500)",numeric):
+                choice=int(numeric)
+                if config.get("font_choice_pending"):
+                    config["message_font_style"]=choice
+                    config["font_choice_pending"]=False
+                    await _edit_or_reply(event,f"فونت شماره {choice} فعال شد.")
+                else:
+                    config["message_frame_style"]=choice
+                    config["frame_choice_pending"]=False
+                    await _edit_or_reply(event,f"قاب شماره {choice} فعال شد.")
+                save_config()
+                return
+
         # Apply clock and formatting in one edit to avoid serial API calls and rate limits.
         if is_outgoing and text and not text.startswith(prefix):
             display_text = text
+            font_number=int(config.get("message_font_style",0) or 0)
+            frame_number=int(config.get("message_frame_style",0) or 0)
+            if font_number:
+                display_text=_font_for_number(font_number,display_text)
+            if frame_number:
+                left,right=_frame_for_number(frame_number)
+                display_text=f"{left}{display_text}{right}"
             if config.get("message_clock_enabled", False):
                 clock_pattern = r"^(?:[^\n]{1,12}\s+)?\d{2}:\d{2}:\d{2}\n"
                 if not re.match(clock_pattern, display_text):
