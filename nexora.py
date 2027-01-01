@@ -785,7 +785,7 @@ PANEL_HOME = """𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 آرشیوها                نمایش گفتگوهای آرشیوشده
 اطلاعات               اطلاعات کاربر با ریپلای
 
-ساخت آرکد متن یا لینک    ساخت و ارسال کد QR\n\n【 حالت آفلاین 】
+ساخت آرکد متن یا لینک    ساخت و ارسال کد QR (ساخت ار کد هم پذیرفته می‌شود)\n\n【 حالت آفلاین 】
 حالت آفلاین روشن     فعال‌کردن پاسخ آفلاین
 حالت آفلاین خاموش    غیرفعال‌کردن پاسخ آفلاین
 تنظیم متن حالت آفلاین متن
@@ -1809,7 +1809,7 @@ async def on_message(client, event):
             normalized_command = " ".join(command_text.replace("\u200c", " ").replace("\u200d", " ").replace("\u00a0", " ").split())
 
             # QR_CODE_V1: create a QR code from user text or a URL.
-            qr_match = re.fullmatch(r"ساخت آرکد(?:\s+(.+))?", normalized_command, re.DOTALL)
+            qr_match = re.fullmatch(r"ساخت\s*(?:آر\s*کد|ار\s*کد|آرکد|ارکد|qr)(?:\s+(.+))?", normalized_command, re.IGNORECASE | re.DOTALL)
             if qr_match:
                 qr_payload = (qr_match.group(1) or "").strip()
                 if not qr_payload:
