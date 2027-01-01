@@ -849,7 +849,7 @@ PANEL_HOME = """▰ نکسورا ▰ | 𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 【 فونت فارسی و قاب پیام 】
 فونت‌ها               نمایش نمونه‌های فونت فارسی
 فونت پیام روشن       انتخاب فونت با ارسال شماره
-فونت پیام خاموش      غیرفعال‌کردن فونت
+فونت پیام خاموش      غیرفعال‌کردن تغییر شکل حروف فارسی
 قاب‌ها                نمایش ۵ بخش قاب
 قاب پیام روشن        انتخاب قاب با ارسال شماره
 قاب پیام خاموش       غیرفعال‌کردن قاب
@@ -2421,18 +2421,14 @@ async def on_message(client, event):
                 await _edit_or_reply(event, "برای ری‌اکشن تصادفی، فقط دستور .ری اکشن را بدون ایموجی و با ریپلای بفرست.")
                 return
 
-            if command_text == "فونت‌ها":
-                await _edit_or_reply(event, "۵ بخش فونت در دسترس است. برای دیدن نمونه‌ها، دستور فونت ۱ تا فونت ۵ را بفرست. برای فعال‌سازی: فونت پیام روشن")
-                return
-            if re.fullmatch(r"فونت\s*[1-5۱-۵]", command_text):
-                section=int(command_text[-1].translate(str.maketrans("۱۲۳۴۵","12345")))
-                start=(section-1)*100+1
-                await _edit_or_reply(event, f"【 بخش {section} فونت 】\n"+"\n".join(f"{n}. {_font_for_number(n,'سلام دوست من')}" for n in range(start,start+100)))
+            if command_text == "فونت‌ها" or command_text == "فونت فارسی":
+                await _edit_or_reply(event, "نمونه تغییر شکل حروف فارسی:\nسلام دوست من\n"+_font_for_number(1,"سلام دوست من")+"\n\nاین تبدیل فقط روی حروف فارسی و عربی اعمال می‌شود؛ متن انگلیسی دست‌نخورده می‌ماند. برای فعال‌سازی: فونت پیام روشن")
                 return
             if command_text == "فونت پیام روشن":
-                config["font_choice_pending"]=True
+                config["message_font_style"]=1
+                config["font_choice_pending"]=False
                 save_config()
-                await _edit_or_reply(event,"شماره فونت دلخواه را از بخش‌های فونت بفرست.")
+                await _edit_or_reply(event,"تغییر شکل حروف فارسی روشن شد.")
                 return
             if command_text == "فونت پیام خاموش":
                 config["message_font_style"]=0
