@@ -1,8 +1,20 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -Eeuo pipefail
 BASE_URL="https://raw.githubusercontent.com/a55232138-tech/NEXORA-Installer/main"
-DEST="$HOME/NEXORA_Customer"
+# هر اجرای نصب در صورت وجود نصب قبلی، پوشه مستقل تازه‌ای می‌سازد.
+# برای نصب در مسیر مشخص می‌توان NEXORA_INSTALL_DIR را قبل از اجرای اسکریپت تنظیم کرد.
+if [ -n "${NEXORA_INSTALL_DIR:-}" ]; then
+  DEST="${NEXORA_INSTALL_DIR/#\~/$HOME}"
+else
+  DEST="$HOME/NEXORA_Customer"
+  if [ -e "$DEST/nexora.py" ] || [ -e "$DEST/nexora_session.session" ] || [ -e "$DEST/nexora_session.spluspy" ]; then
+    INDEX=2
+    while [ -e "$HOME/NEXORA_Customer_$INDEX" ]; do INDEX=$((INDEX + 1)); done
+    DEST="$HOME/NEXORA_Customer_$INDEX"
+  fi
+fi
 export DEBIAN_FRONTEND=noninteractive
+echo "مسیر نصب این اکانت: $DEST"
 echo "در حال آماده‌سازی محیط Termux..."
 if ! pkg update -y; then echo "خطا در به‌روزرسانی مخازن Termux؛ اینترنت و مخازن را بررسی کن."; exit 1; fi
 dpkg --configure -a || true
