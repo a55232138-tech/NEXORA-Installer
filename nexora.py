@@ -32,7 +32,7 @@ async def _typewriter_edit(message_obj, full_text):
     # Soroush Plus may throttle rapid edits. Use word boundaries and a
     # conservative interval instead of issuing one request per character.
     boundaries = []
-    for match in re.finditer(r"\\S+\\s*|\\s+", full_text):
+    for match in re.finditer(r"\S+\s*|\s+", full_text):
         boundaries.append(match.end())
     if not boundaries or boundaries[-1] != len(full_text):
         boundaries.append(len(full_text))
