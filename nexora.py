@@ -860,7 +860,10 @@ PANEL_HOME = """▰ نکسورا ▰ | 𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 سیو متن (با ریپلای)
 سیو فایل (با ریپلای)
 سیو آهنگ (با ریپلای)
-سیو (ذخیره کامل پیام ریپلای‌شده)"""
+سیو (ذخیره کامل پیام ریپلای‌شده)
+
+━━━━━━━━━━━━━━━━━━━━
+🛍️ جهت خرید سلف: @OW_NEXOR"""
 
 PANEL_PAGE2 = """▰ نکسورا ▰ | 𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋𝐅
 ━━━━━━━━━━━━━━━━━━━━
@@ -952,8 +955,7 @@ PANEL_PAGE2 = """▰ نکسورا ▰ | 𝐍𝐄𝐗𝐎𝐑𝐀 𝐒𝐄𝐋�
 قالب خاموش           خاموش‌کردن همه قالب‌ها
 
 ━━━━━━━━━━━━━━━━━━━━
-🛍️ ربات خرید سلف نکسورا: @NEXORA_SelfBot
-💬 پشتیبانی: @OW_NEXOR
+🛍️ جهت خرید سلف: @OW_NEXOR
 """
 
 # زمان‌بندی پیام‌ها با ذخیره پایدار در config.json
@@ -3427,29 +3429,10 @@ async def on_message(client, event):
                     argument = normalized_format
 
             if command_text in ("پنل", "پنل 1", "پنل۱", "پنل ۱"):
-                panel_text = PANEL_HOME
-                try:
-                    me = await client.get_me()
-                    account_id = getattr(me, "id", None)
-                    panel_text += (
-                        "\n【 شناسه‌ها 】\n"
-                        f"آیدی حساب: {account_id if account_id is not None else 'دریافت نشد'}\n"
-                        "\nبرای صفحه بعد بنویس: پنل ۲"
-                    )
-                except Exception:
-                    logging.exception("دریافت شناسه حساب برای پنل ناموفق بود.")
-                    panel_text += "\nآیدی حساب: دریافت نشد.\nبرای صفحه بعد بنویس: پنل ۲"
-                await _edit_or_reply(event, panel_text)
+                await _edit_or_reply(event, PANEL_HOME + "\n\nبرای صفحه بعد بنویس: پنل ۲")
                 return
             if command_text in ("پنل2", "پنل 2", "پنل۲", "پنل ۲"):
-                try:
-                    me = await client.get_me()
-                    account_id = getattr(me, "id", None)
-                    panel2_text = PANEL_PAGE2 + f"\n\nآیدی حساب: {account_id if account_id is not None else 'دریافت نشد'}"
-                except Exception:
-                    logging.exception("Panel account ID unavailable.")
-                    panel2_text = PANEL_PAGE2 + "\n\nآیدی حساب: دریافت نشد."
-                await _edit_or_reply(event, panel2_text + "\n\nبرای بازگشت بنویس: پنل ۱")
+                await _edit_or_reply(event, PANEL_PAGE2 + "\n\nبرای بازگشت بنویس: پنل ۱")
                 return
             if command == "format_alias":
                 parts_fmt = argument.split()
