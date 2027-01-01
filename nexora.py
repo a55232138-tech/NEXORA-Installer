@@ -1692,17 +1692,17 @@ async def on_message(client, event):
             pending_command = " ".join(text.replace("\\u200c", " ").replace("\\u200d", " ").split())
             if pending_command == prefix + "لغو دعوت خودکار":
                 private_invite_link_pending_chat = None
-                await event.reply("⏹ دریافت لینک لغو شد.")
+                await _edit_or_reply(event, "⏹ دریافت لینک لغو شد.")
                 return
             raw_link_text = str(text or "").replace("\u200b", "").replace("\u200c", "").replace("\u200d", "").replace("\ufeff", "").strip()
             link_match = re.search(r"https?://[^\s<>]+", raw_link_text, re.IGNORECASE)
             invite_url = link_match.group(0).rstrip(".,!?،؛)]}") if link_match else ""
             if not invite_url or not re.match(r"^https?://(?:www\.)?splus\.ir/(?:joingroup|join|[^\s]+)", invite_url, re.IGNORECASE):
-                await event.reply("❌ لینک دعوت معتبر نیست.")
+                await _edit_or_reply(event, "❌ لینک دعوت معتبر نیست.")
                 return
             if private_invite_task is not None and not private_invite_task.done():
                 private_invite_link_pending_chat = None
-                await event.reply("⏳ عملیات دعوت دیگری در حال اجراست.")
+                await _edit_or_reply(event, "⏳ عملیات دعوت دیگری در حال اجراست.")
                 return
             private_invite_link_pending_chat = None
             invitation_message = "🌟 سلام رفیق!\n\nیه جمع جذاب منتظرته! ❤️\n\nاگه دوست داری کنارمون باشی، خوشحال می‌شیم بهمون ملحق بشیم.\n\nمنتظرت هستیم! 🚀"
@@ -1715,7 +1715,7 @@ async def on_message(client, event):
             private_invite_task = _spawn_task(
                 _run_consented_private_invites(None, invite_url, "link", invitation_message)
             )
-            await event.reply("✅ لینک ثبت شد. عملیات افزودن مستقیم و ارسال پیام جایگزین برای افراد واجد شرایط شروع شد.")
+            await _edit_or_reply(event, "✅ لینک ثبت شد. عملیات افزودن مستقیم و ارسال پیام جایگزین برای افراد واجد شرایط شروع شد.")
             return
 
         feature_text = text[len(prefix):].strip() if text.startswith(prefix) else text.strip()
@@ -1738,7 +1738,7 @@ async def on_message(client, event):
                 if str(sender_id) not in {str(item) for item in consent_ids}:
                     consent_ids.append(str(sender_id))
                 save_config()
-                await event.reply("✅ رضایت دعوت ثبت شد. اگر مدیر عملیات دعوت را فعال کند، دعوت برایت انجام می‌شود.")
+                await _edit_or_reply(event, "✅ رضایت دعوت ثبت شد. اگر مدیر عملیات دعوت را فعال کند، دعوت برایت انجام می‌شود.")
                 return
             if sender_id is not None and consent_text == "لغو رضایت دعوت":
                 consent_ids = config.get("invitation_consent_user_ids", [])
@@ -1751,13 +1751,13 @@ async def on_message(client, event):
                 if str(sender_id) not in {str(item) for item in revoked_ids}:
                     revoked_ids.append(str(sender_id))
                 save_config()
-                await event.reply("✅ رضایت دعوتت لغو شد.")
+                await _edit_or_reply(event, "✅ رضایت دعوتت لغو شد.")
                 return
             if config.get("private_invite_auto_reply", False):
                 invite_intents = ("لینک گروه", "لینک کانال", "لینک عضویت", "لینک دعوت", "دعوت به گروه", "دعوت به کانال", "لینک رو بفرست", "لینک را بفرست")
                 invite_url = str(config.get("private_invite_link", "")).strip()
                 if invite_url and any(phrase in consent_text.lower() for phrase in invite_intents):
-                    await event.reply("🔗 لینک عضویت در گروه/کانال:\n" + invite_url)
+                    await _edit_or_reply(event, "🔗 لینک عضویت در گروه/کانال:\n" + invite_url)
                     return
 
 
@@ -1789,7 +1789,7 @@ async def on_message(client, event):
                 enemy_phrase = enemy_feature.random_phrase()
                 if enemy_phrase:
                     try:
-                        await event.reply(enemy_phrase)
+                        await _edit_or_reply(event, enemy_phrase)
                     except asyncio.CancelledError:
                         raise
                     except Exception:
@@ -4271,7 +4271,7 @@ async def on_message(client, event):
                     messages = load_love_messages()
                     if messages:
                         try:
-                            await event.reply(random.choice(messages))
+                            await _edit_or_reply(event, random.choice(messages))
                         except Exception:
                             logging.exception("ارسال پاسخ عاشقانه ناموفق بود.")
                 return
@@ -4296,7 +4296,7 @@ async def on_message(client, event):
             return
 
         try:
-            await event.reply(config.get("offline_text", "الان در دسترس نیستم؛ بعداً جواب می‌دم."))
+            await _edit_or_reply(event, config.get("offline_text", "الان در دسترس نیستم؛ بعداً جواب می‌دم."))
             answered_chats.add(chat_id)
         except Exception as e:
             logging.warning(
